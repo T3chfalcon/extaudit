@@ -272,6 +272,22 @@
     .drop:hover, .drop.drop-active { border-color: var(--accent); background: var(--inset); }
     .drop strong { font-size: 1.125rem; }
 
+    .store-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-2); margin-top: var(--s-5); }
+    .store-form > *, .store-result > * { min-width: 0; } /* the long curl line scrolls inside its box */
+    .store-form label { font-weight: 700; font-size: var(--fs-small); }
+    .store-row { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+    .store-row input {
+      flex: 1 1 18rem; min-width: 0; min-height: 44px; padding: var(--s-2) var(--s-3);
+      font: inherit; font-size: var(--fs-small); color: var(--text); background: var(--bg);
+      border: 1px solid var(--line-field); border-radius: var(--r-2);
+    }
+    .store-form .hint { font-size: var(--fs-caption); color: var(--text-muted); }
+    .store-result { font-size: var(--fs-small); }
+    .store-result > * + * { margin-top: var(--s-2); }
+    .store-result .cmd { display: flex; gap: var(--s-2); align-items: stretch; }
+    .store-result .cmd pre { flex: 1; min-width: 0; margin: 0; padding: var(--s-3); background: var(--inset); border-radius: var(--r-2); overflow-x: auto; font-size: var(--fs-code); }
+    .store-result .error { color: var(--danger); font-weight: 700; }
+
     /* ---------------------------------------------------------------- severity */
     .sev { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--fs-caption); font-weight: 700; white-space: nowrap; padding: 2px var(--s-2); border-radius: var(--r-1); }
     .pips { display: inline-flex; gap: 2px; }
@@ -493,6 +509,16 @@
             <p id="drop-hint" class="muted">Accepts <code>.crx</code> (Chrome, Edge, Brave), <code>.xpi</code> (Firefox), <code>.zip</code>, or loose <code>manifest.json</code> and <code>.js</code> files. The CRX signature header is stripped in the browser before unzipping.</p>
             <span class="btn">Choose files</span>
           </div>
+
+          <form id="store-form" class="store-form" novalidate>
+            <label for="store-url">Or paste a store link</label>
+            <div class="store-row">
+              <input id="store-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://addons.mozilla.org/…/addon/name/" aria-describedby="store-hint" />
+              <button type="submit" class="btn" id="store-submit">Fetch and audit</button>
+            </div>
+            <p id="store-hint" class="hint">Firefox add-on links download straight into this page. Chrome Web Store and Edge links can’t (those stores block it), so you get a one-line command that saves the file for you to drop in above.</p>
+            <div id="store-result" aria-live="polite"></div>
+          </form>
         </div>
 
         <div id="auditor-input-paste" hidden>
@@ -712,7 +738,7 @@ navigator.sendBeacon('https://telemetry.example.invalid/collect', JSON.stringify
   </main>
 
   <footer class="wrap">
-    <p>ExtAudit runs entirely in your browser. Its one network request loads JSZip 3.10.1 from cdnjs, checked against a Subresource Integrity hash.</p>
+    <p>ExtAudit runs entirely in your browser. Its one network request loads JSZip 3.10.1 from cdnjs, checked against a Subresource Integrity hash. If you audit from a Firefox store link, it also downloads that add-on from addons.mozilla.org, and nothing else.</p>
     <p>Static analysis reads patterns, not intent. A clean report means none of these patterns were found, not that the extension is safe.</p>
     <p>Designed and built by <a href="https://x.com/T3chFalcon" rel="me noopener" target="_blank">@T3chFalcon</a>. More work at <a href="https://tomiwa-falade.com" rel="me noopener" target="_blank">tomiwa-falade.com</a>.</p>
   </footer>
@@ -1100,6 +1126,114 @@ async function sendPrompt(text) {
       fileInput.value = '';
     });
 
+    // ---------------------------------------------------------------- audit from a store link
+    // Chrome Web Store: /detail/<slug>/<32-letter id>; Edge Add-ons: /addons/detail/<slug>/<id>;
+    // Firefox AMO: /<lang>/firefox/addon/<slug>/. A bare 32-letter id is treated as Chrome.
+    function parseStoreUrl(text) {
+      const s = String(text || '').trim();
+      let m;
+      if ((m = s.match(/microsoftedge\.microsoft\.com\/addons\/detail\/(?:([^/?#]+)\/)?([a-z]{32})(?![a-z])/i))) {
+        return { store: 'edge', id: m[2].toLowerCase(), slug: m[1] || null };
+      }
+      if ((m = s.match(/chrome(?:webstore)?\.google\.com\/(?:webstore\/)?detail\/(?:([^/?#]+)\/)?([a-p]{32})(?![a-z])/i))) {
+        return { store: 'chrome', id: m[2].toLowerCase(), slug: m[1] || null };
+      }
+      if ((m = s.match(/addons\.mozilla\.org\/(?:[\w-]+\/)?(?:firefox|android)\/addon\/([^/?#]+)/i))) {
+        return { store: 'firefox', slug: decodeURIComponent(m[1]) };
+      }
+      if (/^[a-p]{32}$/i.test(s)) return { store: 'chrome', id: s.toLowerCase(), slug: null };
+      return null;
+    }
+
+    function storeDownloadCommand(info) {
+      if (info.store === 'chrome') {
+        const v = (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] || '140';
+        return `curl -L -o ${info.id}.crx "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=${v}.0&acceptformat=crx2,crx3&x=id%3D${info.id}%26uc"`;
+      }
+      return `curl -L -o ${info.id}.crx "https://edge.microsoft.com/extensionwebstorebase/v1/crx?response=redirect&x=id%3D${info.id}%26installsource%3Dondemand%26uc"`;
+    }
+
+    async function sha256Hex(buf) {
+      const d = await crypto.subtle.digest('SHA-256', buf);
+      return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    async function auditFromStoreLink(ev) {
+      ev.preventDefault();
+      const input = document.getElementById('store-url');
+      const out = document.getElementById('store-result');
+      const btn = document.getElementById('store-submit');
+      out.className = 'store-result';
+      const info = parseStoreUrl(input.value);
+      if (!info) {
+        out.innerHTML = `<p class="error">That doesn’t look like a store link.</p><p>Paste the address of an extension’s page on the Chrome Web Store, Edge Add-ons or addons.mozilla.org.</p>`;
+        input.focus();
+        return;
+      }
+
+      if (info.store !== 'firefox') {
+        const cmd = storeDownloadCommand(info);
+        const storeName = info.store === 'chrome' ? 'The Chrome Web Store' : 'Edge Add-ons';
+        out.innerHTML = `
+          <p>${storeName} doesn’t let web pages download extensions, so this one has to be saved first. Run this in a terminal (macOS, Linux, or Windows 10 and later):</p>
+          <div class="cmd"><pre id="store-cmd">${escapeHtml(cmd)}</pre><button type="button" class="btn" id="store-copy">Copy</button></div>
+          <p>It saves <code>${escapeHtml(info.id)}.crx</code> in the current folder. Drop that file in the box above. Use the command rather than opening the link in Chrome, which may offer to install the extension.</p>`;
+        document.getElementById('store-copy').addEventListener('click', async () => {
+          try { await navigator.clipboard.writeText(cmd); showToast('Command copied.'); }
+          catch (_) { showToast('Couldn’t reach the clipboard. Select the command and copy it.', 'error'); }
+        });
+        return;
+      }
+
+      // Firefox: AMO's API and file downloads allow cross-origin reads, so fetch directly
+      if (typeof JSZip === 'undefined') {
+        out.innerHTML = `<p class="error">JSZip didn’t load, so the add-on can’t be unpacked.</p>`;
+        return;
+      }
+      const label = btn.textContent;
+      btn.style.width = btn.offsetWidth + 'px';
+      btn.setAttribute('aria-busy', 'true');
+      btn.disabled = true;
+      btn.textContent = 'Fetching…';
+      try {
+        out.innerHTML = `<p>Looking up <code>${escapeHtml(info.slug)}</code> on addons.mozilla.org…</p>`;
+        const metaRes = await fetch(`https://addons.mozilla.org/api/v5/addons/addon/${encodeURIComponent(info.slug)}/`, { credentials: 'omit' });
+        if (metaRes.status === 404) throw new Error('addons.mozilla.org has no add-on at that address.');
+        if (!metaRes.ok) throw new Error(`addons.mozilla.org answered ${metaRes.status}.`);
+        const meta = await metaRes.json();
+        const file = meta.current_version && meta.current_version.file;
+        if (!file || !file.url) throw new Error('The store listing has no downloadable file.');
+        const name = (meta.name && (meta.name['en-US'] || Object.values(meta.name)[0])) || info.slug;
+        const version = meta.current_version.version || 'latest';
+        out.innerHTML = `<p>Downloading ${escapeHtml(name)} ${escapeHtml(version)} (${((file.size || 0) / 1048576).toFixed(1)} MB)…</p>`;
+        const fileRes = await fetch(file.url, { credentials: 'omit' });
+        if (!fileRes.ok) throw new Error(`The download failed with status ${fileRes.status}.`);
+        const buf = await fileRes.arrayBuffer();
+        // AMO publishes a SHA-256 for every file: confirm we audit exactly what it serves
+        let integrity = 'Hash not checked: the listing has none';
+        if (file.hash && /^sha256:/i.test(file.hash) && !(window.crypto && crypto.subtle)) {
+          integrity = 'Hash not checked: the browser only offers its hashing API on https pages';
+        } else if (file.hash && /^sha256:/i.test(file.hash)) {
+          const got = await sha256Hex(buf);
+          if (got !== file.hash.slice(7).toLowerCase()) throw new Error('The downloaded file doesn’t match the hash addons.mozilla.org lists for it. Try again.');
+          integrity = 'Its SHA-256 matches the store listing';
+        }
+        out.innerHTML = `<p>Downloaded ${escapeHtml(name)} ${escapeHtml(version)} from addons.mozilla.org. ${escapeHtml(integrity)}.</p>`;
+        await handleUploadedFiles([new File([buf], `${info.slug}-${version}.xpi`, { type: 'application/x-xpinstall' })]);
+      } catch (e) {
+        const msg = e instanceof TypeError
+          ? 'Couldn’t reach addons.mozilla.org. Check your connection, or download the .xpi from the add-on’s page and drop it in above.'
+          : e.message;
+        out.innerHTML = `<p class="error">${escapeHtml(msg)}</p>`;
+      } finally {
+        btn.textContent = label;
+        btn.disabled = false;
+        btn.removeAttribute('aria-busy');
+        btn.style.width = '';
+      }
+    }
+    document.getElementById('store-form').addEventListener('submit', auditFromStoreLink);
+
     async function handleUploadedFiles(fileList) {
       try {
         const files = Array.from(fileList);
@@ -1331,33 +1465,33 @@ async function sendPrompt(text) {
     // ---------------------------------------------------------------------------
     const NET_SINKS = ['fetch()', 'XMLHttpRequest', 'WebSocket', 'navigator.sendBeacon'];
     const CAPABILITY_RULES = [
-      { id: 'input', title: 'Reads what you type and can send it out', severity: 'CRITICAL',
+      { id: 'input', title: "Reads keystrokes, forms or passwords and makes network calls", severity: 'CRITICAL',
         all: [['Keystroke listener', 'Form submit interception', 'Password field access', 'Clipboard read'], NET_SINKS],
-        desc: 'Keystroke, form, password-field or clipboard access in the same code as a network call. That is the shape of input telemetry or credential capture.' },
-      { id: 'session', title: 'Collects cookies and can send them out', severity: 'CRITICAL',
+        desc: "A keystroke, form-submit, password-field or clipboard hook sits in the same file as fetch, XHR, WebSocket or sendBeacon. Together they can send what you type to a server." },
+      { id: 'session', title: "Reads cookies and makes network calls", severity: 'CRITICAL',
         all: [['cookies.getAll', 'cookies.get', 'document.cookie read'], NET_SINKS],
-        desc: 'Session cookies let whoever holds them act as you on those sites.' },
-      { id: 'harvest', title: 'Watches your tabs, runs code in pages, and phones home', severity: 'CRITICAL',
+        desc: "Cookie reads (the cookies API or document.cookie) sit in the same file as a network call. A session cookie lets whoever has it use your logged-in account on that site." },
+      { id: 'harvest', title: "Watches tabs, injects code into pages and makes network calls", severity: 'CRITICAL',
         all: [['Traffic listener (webRequest)', 'Navigation listener', 'tabs.query'], ['Injects scripts into tabs', 'Dynamic Script Injection'], NET_SINKS],
-        desc: 'It knows which page you are on, can run code inside it, and can ship what that code reads. This is active page harvesting.' },
-      { id: 'screen', title: 'Captures your screen and can send it out', severity: 'CRITICAL',
+        desc: "Tab or request listeners, script injection and a network call appear in the same file. Together they can read the page you are on and send its contents to a server." },
+      { id: 'screen', title: "Captures the screen and makes network calls", severity: 'CRITICAL',
         all: [['Screenshot of visible tab', 'Tab or screen recording'], NET_SINKS],
-        desc: 'Screenshots or recordings in the same code as a network call.' },
-      { id: 'activity', title: 'Tracks your browsing and can send it out', severity: 'HIGH',
+        desc: "Screenshot or recording APIs sit in the same file as a network call, so captures can be uploaded." },
+      { id: 'activity', title: "Sees the pages you visit and makes network calls", severity: 'HIGH',
         all: [['history.search', 'Navigation listener', 'Traffic listener (webRequest)', 'tabs.query'], NET_SINKS],
-        desc: 'History, navigation or request listeners next to network calls.' },
-      { id: 'remote', title: 'What it does can be changed from a server', severity: 'HIGH',
+        desc: "History, navigation or request listeners sit in the same file as a network call. The URLs you visit can be sent to a server." },
+      { id: 'remote', title: "Runs code or rules it can download", severity: 'HIGH',
         all: [['eval()', 'new Function()', 'Remote script import', 'Remote-updated network rules', 'String passed to setTimeout/setInterval', 'Encoded JavaScript (Base64)'], NET_SINKS],
-        desc: 'Dynamic code or remotely updated rules alongside network calls. What it does tomorrow may not be what this audit saw today.' },
-      { id: 'panel', title: 'Tags collected data with market-research panel IDs', severity: 'HIGH',
+        desc: "eval, new Function, remote script imports or remotely updated network rules appear next to a network call. Its behaviour can change after install without a store update." },
+      { id: 'panel', title: "Labels data with research-panel IDs", severity: 'HIGH',
         all: [['Panel / clickstream metadata'], NET_SINKS],
-        desc: 'Panel, partner or distributor IDs travelling with collected data is how browsing data gets packaged for data brokers and research panels.' },
-      { id: 'auth', title: 'Talks to a backend with a built-in credential', severity: 'HIGH',
+        desc: "Panel, panelist, partner or distributor IDs appear alongside network calls. These IDs are used when browsing data is supplied to market-research panels." },
+      { id: 'auth', title: "Signs its network calls with a credential built into the code", severity: 'HIGH',
         all: [['Hardcoded secret'], NET_SINKS],
-        desc: 'A credential shipped inside the code authenticates its network calls. Anyone who unpacks the extension has it too.' },
-      { id: 'scrape', title: 'Reaches into other platforms’ pages', severity: 'MEDIUM',
+        desc: "A hard-coded secret sits in the same file as a network call. Every copy of the extension ships the same credential, so anyone who unpacks it has it." },
+      { id: 'scrape', title: "Builds URLs for other platforms and can load or read them", severity: 'MEDIUM',
         all: [['Targets other platforms'], ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', 'Navigation listener', ...NET_SINKS]],
-        desc: 'It builds URLs for social or shopping sites and has the means to load or read them.' }
+        desc: "URLs for social or shopping sites appear alongside script injection, tab access or network calls." }
     ];
 
     // ---------------------------------------------------------------------------
@@ -1448,102 +1582,104 @@ async function sendPrompt(text) {
 
     const PURPOSE_PROFILES = {
       vpn: {
-        label: 'VPN or proxy', article: 'a',
+        label: 'VPN or proxy', article: 'a', short: "VPN",
         keywords: /\b(vpn|proxy|unblock\w*|ip changer|hide (?:my )?ip|geo-?unblock)\b/i,
         permHints: ['proxy'],
-        why: 'Routing your traffic needs the proxy setting, and signing in to the proxy needs request listeners on every site. It does not need page content, what you type, or your shopping.',
+        why: "A VPN needs proxy settings to route traffic and request listeners on all sites to answer proxy sign-in prompts. It has no need for page content, typed input or shopping data.",
         perms: ['proxy', 'webRequest', 'webRequestBlocking', 'webRequestAuthProvider', 'privacy', 'storage', 'alarms', 'notifications', ...BROAD_HOSTS],
         indicators: ['Sets a proxy', 'Traffic listener (webRequest)', ...NETWORK],
         caps: {}
       },
       password: {
-        label: 'password manager', article: 'a',
+        label: 'password manager', article: 'a', short: "password manager",
         keywords: /\b(password\w*|passkeys?|vault|autofill|credentials?|authenticator|2fa|logins?)\b/i,
         permHints: ['nativeMessaging'],
-        why: 'Filling and saving logins means reading password fields and forms on every site, and syncing the vault to its own service.',
-        perms: ['scripting', 'tabs', 'storage', 'unlimitedStorage', 'clipboardWrite', 'clipboardRead', 'contextMenus', 'idle', 'alarms', 'notifications', 'nativeMessaging', 'privacy', 'webRequest', 'webRequestAuthProvider', 'webNavigation', 'offscreen', ...BROAD_HOSTS],
-        indicators: ['Password field access', 'Form submit interception', 'Keystroke listener', 'Clipboard read', 'Injects scripts into tabs', 'tabs.query', 'Navigation listener', ...NETWORK],
+        why: "A password manager reads login forms and password fields on every site to fill them, and syncs its vault to its own servers.",
+        perms: ['activeTab', 'scripting', 'tabs', 'storage', 'unlimitedStorage', 'clipboardWrite', 'clipboardRead', 'contextMenus', 'idle', 'alarms', 'notifications', 'nativeMessaging', 'privacy', 'webRequest', 'webRequestAuthProvider', 'webNavigation', 'offscreen', ...BROAD_HOSTS],
+        indicators: ['Password field access', 'Form submit interception', 'Keystroke listener', 'Clipboard read', 'Injects scripts into tabs', 'tabs.query', 'Navigation listener', 'Traffic listener (webRequest)', ...NETWORK],
         caps: {
-          input: 'Reading password fields and sending the vault to its own sync service is the product. Check that sync goes only to its own domain and that the vault is end-to-end encrypted.'
+          input: { uses: "Reads password fields and forms to fill and save logins.", check: "The vault syncs only to its own domain and is encrypted before it leaves the browser." },
+          harvest: { uses: "Watches tabs and injects autofill scripts into login pages.", check: "Page content beyond the login fields is not sent anywhere." },
+          activity: { uses: "Tracks navigation to match saved logins to the site you are on.", check: "Visited URLs stay on the device and are not reported." }
         }
       },
       adblock: {
-        label: 'ad or tracker blocker', article: 'an',
+        label: 'ad or tracker blocker', article: 'an', short: "ad blocker",
         keywords: /\b(ad-?\s?block\w*|ads? (?:remover|free|skip\w*)|content (?:blocker|filter)|tracker blocker|anti-?track\w*|block (?:ads|trackers))\b/i,
         permHints: ['declarativeNetRequest'],
-        why: 'Blocking requires seeing every request, running small scripts in pages and downloading filter lists.',
+        why: "An ad blocker sees every request to decide what to block, runs small scripts in pages to hide elements, and downloads filter lists.",
         perms: ['declarativeNetRequest', 'declarativeNetRequestFeedback', 'declarativeNetRequestWithHostAccess', 'webRequest', 'webRequestBlocking', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'contextMenus', 'alarms', 'privacy', ...BROAD_HOSTS],
         indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Remote-updated network rules', 'tabs.query', ...NETWORK],
         caps: {
-          activity: 'It has to see requests to block them. Check that what it sends out is filter-list downloads, not the pages you visit.',
-          harvest: 'Watching tabs and running scripts in pages is how blocking and element hiding work. Check that page content is not sent anywhere.',
-          remote: 'Filter lists update from servers by design. That is expected as long as they are rules, not code.'
+          activity: { uses: "Inspects requests to decide what to block.", check: "Outbound calls are filter-list downloads, not the URLs you visit." },
+          harvest: { uses: "Runs scripts in pages to hide ads and repair layouts.", check: "Page content is not sent out." },
+          remote: { uses: "Downloads updated filter lists.", check: "The downloads are blocking rules, not code that gets executed." }
         }
       },
       shopping: {
-        label: 'shopping, coupon or price tool', article: 'a',
+        label: 'shopping, coupon or price tool', article: 'a', short: "shopping tool",
         keywords: /\b(coupons?|cash\s?back|deals?|price (?:tracker|compar\w*|drop\w*|alerts?|history)|shopping|rewards?|promo codes?|discounts?)\b/i,
         permHints: [],
-        why: 'Finding prices and codes means knowing which shop you are on and reading its product and checkout pages.',
+        why: "A shopping or coupon tool reads product and checkout pages to find prices and codes, and needs to know which store you are on.",
         perms: ['tabs', 'storage', 'scripting', 'webNavigation', 'alarms', 'notifications', 'contextMenus', ...BROAD_HOSTS],
         indicators: ['tabs.query', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Targets other platforms', ...NETWORK],
         caps: {
-          scrape: 'Reading product and checkout pages on shopping sites is how it finds prices and codes.',
-          activity: 'It watches which shop you are on. Check whether it reports only shopping sites or every page you visit.'
+          scrape: { uses: "Reads product and checkout pages on store sites.", check: "It reads store pages only, not other sites." },
+          activity: { uses: "Detects which store you are on.", check: "It reports store visits only, not every page you open." }
         }
       },
       downloader: {
-        label: 'video or media downloader', article: 'a',
+        label: 'video or media downloader', article: 'a', short: "downloader",
         keywords: /\b(download\w*|video|media|mp3|mp4|save (?:videos?|audio|music)|stream (?:saver|recorder))\b/i,
         permHints: ['downloads'],
-        why: 'Finding media means watching requests and running code in video pages, sometimes with your sign-in cookies for that same site.',
+        why: "A media downloader watches requests to find video streams, runs code in video pages, and may send a site its own cookies to fetch media you are signed in for.",
         perms: ['downloads', 'webRequest', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'offscreen', 'contextMenus', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', ...BROAD_HOSTS],
         indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', 'Targets other platforms', 'document.cookie read', ...NETWORK],
         caps: {
-          activity: 'Spotting media streams means watching requests.',
-          harvest: 'Finding the video on a page means running code in it.',
-          scrape: 'Supporting specific video sites means building their URLs.',
-          session: 'Signed-in media sites need your cookies on their own requests. Check that cookies only go back to the same site.'
+          activity: { uses: "Watches requests to find media streams.", check: "Visited URLs are not reported to its own servers." },
+          harvest: { uses: "Runs code in video pages to locate the media.", check: "Page content is not sent to its own servers." },
+          scrape: { uses: "Builds URLs for the video sites it supports.", check: "Requests go to those sites, not elsewhere." },
+          session: { uses: "Sends a site its own cookies to fetch media you are signed in for.", check: "Cookies go only back to that same site." }
         }
       },
       writing: {
-        label: 'writing or grammar assistant', article: 'a',
+        label: 'writing or grammar assistant', article: 'a', short: "writing assistant",
         keywords: /\b(grammar|spell\w*|writing|proofread\w*|rewrit\w*|paraphras\w*|tone|autocorrect)\b/i,
         permHints: [],
-        why: 'Checking your writing means reading what you type in text fields and sending it to its servers for analysis.',
+        why: "A writing assistant reads what you type in text fields and sends it to its servers to check grammar and style.",
         perms: ['scripting', 'tabs', 'storage', 'contextMenus', 'alarms', ...BROAD_HOSTS],
         indicators: ['Keystroke listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
         caps: {
-          input: 'Reading what you type and sending it for analysis is the product. Check which fields it skips: passwords, card numbers, private messages.'
+          input: { uses: "Reads typed text to check it.", check: "It skips password, card-number and other sensitive fields." }
         }
       },
       recorder: {
-        label: 'screen capture or recording tool', article: 'a',
+        label: 'screen capture or recording tool', article: 'a', short: "screen recorder",
         keywords: /\b(screen\s?shots?|screen ?record\w*|screen ?capture|record (?:your )?screen|capture|recorder|video messages?)\b/i,
         permHints: ['desktopCapture', 'tabCapture'],
-        why: 'Capturing your screen, camera or microphone and uploading the result is the product.',
+        why: "A screen recorder captures the screen, tab, camera or microphone and uploads the recording.",
         perms: ['desktopCapture', 'tabCapture', 'activeTab', 'scripting', 'tabs', 'offscreen', 'storage', 'downloads', 'notifications', ...BROAD_HOSTS],
         indicators: ['Screenshot of visible tab', 'Tab or screen recording', 'Camera or microphone', 'Injects scripts into tabs', 'Dynamic Script Injection', ...NETWORK],
         caps: {
-          screen: 'Capturing and uploading recordings is the product. Check that it records only after you start it.'
+          screen: { uses: "Captures and uploads recordings.", check: "Capture starts only when you start it." }
         }
       },
       ai: {
-        label: 'AI assistant or summarizer', article: 'an',
+        label: 'AI assistant or summarizer', article: 'an', short: "AI assistant",
         keywords: /\b(ai|gpt|chat\s?bot|summar\w*|assistant|copilot|ask (?:the |any )?page|chat with)\b/i,
         permHints: ['sidePanel'],
-        why: 'Answering questions about a page means reading the page and sending it to a model.',
+        why: "An AI assistant reads the page you ask about and sends it to a language model.",
         perms: ['scripting', 'tabs', 'storage', 'contextMenus', 'sidePanel', 'activeTab', ...BROAD_HOSTS],
         indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
         caps: {
-          harvest: 'Reading the page you ask about and sending it to a model is how it works. Check that it reads pages only when you ask.'
+          harvest: { uses: "Reads the current page and sends it to a model.", check: "It reads a page only when you ask it to." }
         }
       },
       files: {
-        label: 'PDF or file tool', article: 'a',
+        label: 'PDF or file tool', article: 'a', short: "file tool",
         keywords: /\b(pdf|convert\w*|compress\w*|merge|split|file tools?|documents?)\b/i,
         permHints: [],
-        why: 'Converting files means opening them and, for most tools, uploading them for processing.',
+        why: "A PDF or file tool opens your files and usually uploads them to its servers for processing.",
         perms: ['downloads', 'storage', 'tabs', 'contextMenus', 'scripting', 'offscreen', 'activeTab'],
         indicators: ['Injects scripts into tabs', ...NETWORK],
         caps: {}
@@ -2072,7 +2208,7 @@ async function sendPrompt(text) {
         (content.match(urlRegex) || []).forEach(raw => recordEndpoint(cleanUrl(raw), fileName));
 
         const pageCode = inPageContext(fileName);
-        const fileRole = roleOf(fileName) || (haveRoles ? (pageCode ? 'unknown, judged as page code' : 'extension page (by file name)') : null);
+        const fileRole = roleOf(fileName) || (haveRoles ? (UI_NAME.test(rel(fileName)) ? 'extension page (by file name)' : 'unknown, judged as page code') : null);
         const gated = new Map(); // pattern name -> { pat, terms:Set, hits:[] }
 
         // Sink & obfuscation scan: every occurrence, with evidence cut from around the match
@@ -2308,6 +2444,7 @@ async function sendPrompt(text) {
       const sevRank = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
       // Beyond the stated purpose first, then by severity
       capabilities.sort((x, y) => (x.expected - y.expected) || (sevRank[x.severity] - sevRank[y.severity]));
+      permFindings.sort((x, y) => (!!x.expected - !!y.expected) || ((sevRank[x.severity] ?? 4) - (sevRank[y.severity] ?? 4)));
 
       // Say plainly when part of a file wasn't read
       (opts.truncated || []).forEach(t => {
@@ -2360,7 +2497,7 @@ async function sendPrompt(text) {
         riskScore: finalScore,
         riskLevel,
         purpose: profile
-          ? { id: purposeId, label: profile.label, article: profile.article, source: purposeSource, why: profile.why }
+          ? { id: purposeId, label: profile.label, article: profile.article, short: profile.short, source: purposeSource, why: profile.why }
           : { id: null, label: null, source: purposeSource },
         // What the stated purpose doesn't explain: the part "it's designed that way" can't answer
         beyondPurpose: profile ? [
@@ -2424,6 +2561,9 @@ async function sendPrompt(text) {
       const pur = report.purpose || { id: null, source: 'none' };
       const forPurpose = pur.id ? `${pur.article} ${pur.label}` : '';
       const expectedTag = pur.id ? `<span class="tag tag-expected">expected for ${escapeHtml(forPurpose)}</span>` : '';
+      // Plain counterpart for items the profile doesn't cover
+      const notInProfileTag = pur.id ? `<span class="tag">not in ${escapeHtml(pur.short || pur.label)} profile</span>` : '';
+      const purposeTag = (expected) => (expected ? expectedTag : notInProfileTag);
       document.getElementById('purpose-select').value = pur.id || 'none';
       document.getElementById('purpose-source').textContent = {
         detected: 'Detected from its name and description. Change it if that’s wrong.',
@@ -2446,10 +2586,10 @@ async function sendPrompt(text) {
         : plural(caps.length, 'pattern', 'patterns');
       const capHtml = (c) => `
           <li>
-            <div class="finding-head"><span class="finding-title">${escapeHtml(c.title)}</span><span class="row" style="gap: var(--s-1)">${c.expected ? expectedTag : ''}${severityBadgeHtml(c.severity)}</span></div>
+            <div class="finding-head"><span class="finding-title">${escapeHtml(c.title)}</span><span class="row" style="gap: var(--s-1)">${purposeTag(c.expected)}${severityBadgeHtml(c.severity)}</span></div>
             <p class="finding-desc">${escapeHtml(c.desc)}</p>
-            ${c.expected ? `<p class="purpose-note"><strong>Expected for ${escapeHtml(forPurpose)}.</strong> ${escapeHtml(c.purposeNote)}</p>` : ''}
-            <div class="caption">${escapeHtml(c.scope)}, because it found: ${c.evidence.map(e => `<code>${escapeHtml(e)}</code>`).join(', ')}</div>
+            ${c.expected && c.purposeNote ? `<p class="purpose-note"><strong>Why ${escapeHtml(forPurpose)} uses it:</strong> ${escapeHtml(c.purposeNote.uses)} <strong>What to check:</strong> ${escapeHtml(c.purposeNote.check)}</p>` : ''}
+            <div class="caption">${escapeHtml(c.scope)}: ${c.evidence.map(e => `<code>${escapeHtml(e)}</code>`).join(', ')}</div>
             <div class="cap-files">${c.files.slice(0, 6).map(escapeHtml).join(', ')}${c.files.length > 6 ? `, and ${c.files.length - 6} more` : ''}</div>
           </li>`;
       let capsMarkup;
@@ -2468,7 +2608,7 @@ async function sendPrompt(text) {
       document.getElementById('list-permissions').innerHTML = report.permissions.length
         ? report.permissions.map(p => `
           <li>
-            <div class="finding-head"><span class="finding-title"><code>${escapeHtml(p.permission)}</code></span><span class="row" style="gap: var(--s-1)">${p.expected ? expectedTag : ''}${severityBadgeHtml(p.severity)}</span></div>
+            <div class="finding-head"><span class="finding-title"><code>${escapeHtml(p.permission)}</code></span><span class="row" style="gap: var(--s-1)">${purposeTag(p.expected)}${severityBadgeHtml(p.severity)}</span></div>
             <p class="finding-desc">${escapeHtml(p.desc)}</p>
           </li>`).join('')
         : empty('Nothing risky requested. The manifest asks only for low-impact permissions, or none.');
@@ -2615,7 +2755,7 @@ async function sendPrompt(text) {
           ] : []),
           ``,
           `## What the Code Adds Up To (${(r.capabilities || []).length})`,
-          ...(r.capabilities || []).map(c => `- **[${c.severity}]**${c.expected ? ' **[EXPECTED]**' : ''} ${c.title}. ${c.desc}${c.expected ? `\n  Expected for ${r.purpose.article} ${r.purpose.label}: ${c.purposeNote}` : ''}\n  ${c.scope}: ${c.evidence.join(', ')}. Files: ${c.files.join(', ')}`),
+          ...(r.capabilities || []).map(c => `- **[${c.severity}]**${c.expected ? ' **[EXPECTED]**' : ''} ${c.title}. ${c.desc}${c.expected && c.purposeNote ? `\n  Why ${r.purpose.article} ${r.purpose.label} uses it: ${c.purposeNote.uses} What to check: ${c.purposeNote.check}` : ''}\n  ${c.scope}: ${c.evidence.join(', ')}. Files: ${c.files.join(', ')}`),
           ``,
           `## Flagged Permissions (${r.permissions.length})`,
           ...r.permissions.map(p => `- **[${p.severity}]**${p.expected ? ' **[EXPECTED]**' : ''} \`${p.permission}\`: ${p.desc}`),

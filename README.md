@@ -6,14 +6,14 @@ ExtAudit is a single HTML page that runs entirely in your browser. Files you loa
 
 ## What it does
 
-**Static audit.** Load a `.crx`, `.xpi` or `.zip` package, or paste a manifest and scripts. ExtAudit reports:
+**Static audit.** Load a `.crx`, `.xpi` or `.zip` package, paste a manifest and scripts, or paste a store link. Firefox add-on links (addons.mozilla.org) download straight into the page, and the file is checked against the SHA-256 the store publishes. The Chrome Web Store and Edge Add-ons don't allow pages to download extensions, so for those links ExtAudit gives a one-line `curl` command that saves the file for you to drop in. ExtAudit reports:
 
 - Permissions and host access, scored by impact: cookies, history, `debugger`, `proxy`, `webRequest`, identity and account email, tab and screen capture, `file://` access, `privacy` and `contentSettings` changes, device fingerprinting through `system.*`, and more.
 - Manifest attack surface: weak content security policy, `externally_connectable` open to every site, content scripts in the page's `MAIN` world or every frame, `incognito: "spanning"`, self-hosted `update_url`, search engine and homepage hijacking, retired Manifest V2.
 - Servers contacted, with known trackers flagged.
 - Code that sends or hides data: cookie and history dumps, `sendBeacon`, screenshots, clipboard reads, keystroke and password-field listeners, geolocation, camera, fingerprinting APIs, remote `importScripts`, `eval`, encoded strings. Both `chrome.*` and Firefox `browser.*` APIs are matched.
 
-- What the code adds up to: combinations found in the same file, such as keystroke listeners plus a network call (input telemetry), tab listeners plus script injection plus a network call (page harvesting), or market-research panel IDs (`panelId`, `partnerId`, `distributorId`) travelling with collected data.
+- What the code adds up to: combinations found in the same file, such as a keystroke listener next to a network call, tab listeners plus script injection plus a network call, or research-panel IDs (`panelId`, `partnerId`, `distributorId`) sent alongside collected data.
 - Hard-coded secrets: Base64 strings are decoded in the browser, so a `user:password` pair, a hidden URL or encoded JavaScript shows up as what it is, along with the endpoint it belongs to. API keys, tokens, JWTs, Basic auth headers and private keys are matched too.
 - Every finding opens to the code around it. Minified one-line bundles are reformatted so config objects can be read.
 
@@ -31,7 +31,7 @@ Static analysis reads patterns, not intent. A clean report means none of these p
 
 ## Privacy
 
-The page makes one network request: JSZip 3.10.1 from cdnjs, pinned with a Subresource Integrity hash. Fonts are embedded. Your theme choice is the only thing stored, in your own browser's `localStorage`.
+The page makes one network request: JSZip 3.10.1 from cdnjs, pinned with a Subresource Integrity hash. Auditing from a Firefox store link adds a download from addons.mozilla.org for that add-on only. There is no proxy: nothing about what you audit goes to any other server. Fonts are embedded. Your theme choice is the only thing stored, in your own browser's `localStorage`.
 
 ## Credits
 
