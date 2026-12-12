@@ -21,6 +21,10 @@ ExtAudit is a single HTML page that runs entirely in your browser. Files you loa
 
 Each indicator counts once toward the 0–100 score, so a large bundle that calls `fetch()` in 200 places isn't marked critical for that alone. Reports export as Markdown or JSON.
 
+## Archived
+
+Two earlier tools are archived: hidden from the site and not started, with their code kept in `index.html`. To bring one back, remove its name from `ARCHIVED_MODULES` near the top of the script (`monitor` or `generator`).
+
 **Live monitor.** The page wraps canvas, WebGL, audio, navigator, storage, cookie, `fetch`, XHR and `sendBeacon` APIs, then logs every call made by the built-in probes or your own snippet.
 
 **Monitor builder.** Generates a Manifest V3 extension (Chrome, Edge, Brave, Firefox 128+) that logs the same calls on any site you visit and shows them per tab. It asks only for the `storage` permission. Pages can't forge its events: they travel over a private `MessagePort` opened before any page script runs.

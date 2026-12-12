@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ExtAudit: static audit</title>
-  <meta name="description" content="Audit a browser extension’s permissions, endpoints and code on your own device, watch fingerprinting calls live, and build a local monitor extension." />
+  <meta name="description" content="Audit a browser extension’s permissions, endpoints and code on your own device before you install it. Nothing is uploaded." />
   <meta name="theme-color" content="#eef1f4" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0c1117" media="(prefers-color-scheme: dark)" />
   <!-- Apply the saved theme before first paint so the page never flashes the wrong one -->
@@ -490,7 +490,7 @@
     <section id="module-auditor" class="module" aria-labelledby="h-auditor">
       <div class="intro">
         <h1 id="h-auditor">Find out what an extension <mark class="redact">can read</mark> before you install it.</h1>
-        <p>Load a <code>.crx</code>, <code>.xpi</code> or <code>.zip</code> package, or paste its manifest and scripts. ExtAudit lists the permissions it asks for, the servers it talks to, and code that reads or ships your data.</p>
+        <p>Load a <code>.crx</code>, <code>.xpi</code> or <code>.zip</code> package, paste a store link, or paste its manifest and scripts. ExtAudit lists the permissions it asks for, the servers it talks to, and code that reads or ships your data.</p>
       </div>
 
       <div class="panel">
@@ -789,6 +789,11 @@ navigator.sendBeacon('https://telemetry.example.invalid/collect', JSON.stringify
     /**
      * Switch active top-level module
      */
+    // Archived tools: their code stays in this file but they are hidden, unreachable by
+    // URL and never started. Remove a name from this set to bring that tool back.
+    const ARCHIVED_MODULES = new Set(['monitor', 'generator']);
+    const isArchived = (mod) => ARCHIVED_MODULES.has(mod);
+
     // Each tool is a place with its own URL hash, so Back/Forward and bookmarks work.
     const ROUTES = {
       '#audit': { mod: 'auditor', title: 'ExtAudit: static audit' },
@@ -808,9 +813,19 @@ navigator.sendBeacon('https://telemetry.example.invalid/collect', JSON.stringify
     }
 
     function applyRoute() {
-      const route = ROUTES[location.hash] || ROUTES['#audit'];
+      let route = ROUTES[location.hash] || ROUTES['#audit'];
+      if (isArchived(route.mod)) route = ROUTES['#audit']; // old #monitor/#builder links land on the audit
       switchModule(route.mod);
     }
+
+    // Hide archived tools from the nav; with one tool left, the nav itself has nothing to offer
+    (function hideArchivedNav() {
+      ['monitor', 'generator'].forEach(m => {
+        if (isArchived(m)) document.getElementById(`nav-${m}`).hidden = true;
+      });
+      const visible = [...document.querySelectorAll('.places a')].filter(a => !a.hidden);
+      if (visible.length < 2) document.querySelector('nav[aria-label="Tools"]').hidden = true;
+    })();
     window.addEventListener('hashchange', () => { applyRoute(); window.scrollTo(0, 0); });
     applyRoute();
 
@@ -2895,6 +2910,7 @@ async function sendPrompt(text) {
      * Install real JavaScript Prototype & Property Hooks inside the page environment
      */
     (function installLiveHooks() {
+      if (isArchived('monitor')) return; // archived: leave fetch, storage, canvas etc. untouched
       // 1. Canvas toDataURL
       const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
       HTMLCanvasElement.prototype.toDataURL = function (...args) {
@@ -3454,8 +3470,8 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 
     // Initial render
     window.addEventListener('DOMContentLoaded', () => {
-      regenerateExtension();
-      renderTelemetryStream();
+      if (!isArchived('generator')) regenerateExtension();
+      if (!isArchived('monitor')) renderTelemetryStream();
     });
   </script>
 </body>
