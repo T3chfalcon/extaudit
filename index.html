@@ -327,6 +327,18 @@
     .code-view .ln { display: inline-block; color: var(--text-muted); margin-right: 2ch; user-select: none; }
     /* The match itself, drawn with the same redaction bar the headings use */
     mark.hit { background: var(--text); color: var(--bg); border-radius: 2px; padding: 0 1px; }
+    .purpose-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); margin-top: var(--s-3); }
+    .purpose-row label { font-weight: 700; font-size: var(--fs-small); }
+    .purpose-row select {
+      min-height: 44px; padding: var(--s-2) var(--s-3); font: inherit; font-size: var(--fs-small);
+      color: var(--text); background: var(--bg); border: 1px solid var(--line-field); border-radius: var(--r-2); cursor: pointer;
+    }
+    .purpose-summary { font-size: var(--fs-small); max-width: 70ch; }
+    .purpose-summary strong { font-weight: 700; }
+    .findings .group-head { font-size: var(--fs-small); font-weight: 700; color: var(--text-muted); padding-top: var(--s-2); }
+    .findings .group-head:first-child { padding-top: 0; }
+    .purpose-note { font-size: var(--fs-small); padding: var(--s-2) var(--s-3); background: var(--ok-tint); color: var(--text); border-radius: var(--r-2); max-width: none; }
+    .tag-expected { background: var(--ok-tint); color: var(--ok); font-weight: 700; }
     .cap-files { font-family: var(--font-mono); font-size: var(--fs-caption); color: var(--text-muted); overflow-wrap: anywhere; }
     .empty { color: var(--text-muted); font-size: var(--fs-small); }
 
@@ -412,7 +424,7 @@
       .stack > * + *, .split > * + * { margin-top: 16pt; }
       .split { display: block; }
       .verdict { display: block; }
-      .verdict-text .ext-name { display: none; } /* already in the report header */
+      .verdict-text .ext-name, .purpose-row { display: none; } /* already in the report header */
       .tally dt { font-size: 8.5pt; }
       .tally { grid-template-columns: repeat(4, auto); justify-content: start; }
       .tally dd { font-size: 14pt; }
@@ -521,6 +533,12 @@
             <div class="verdict-text">
               <div id="audit-ext-name" class="ext-name">Extension</div>
               <p><span id="risk-level-badge"></span> <span id="audit-ext-meta" class="muted"></span></p>
+              <div class="purpose-row">
+                <label for="purpose-select">Judged as</label>
+                <select id="purpose-select" onchange="rejudgePurpose(this.value)"></select>
+                <span id="purpose-source" class="caption"></span>
+              </div>
+              <p id="purpose-summary" class="purpose-summary"></p>
               <dl class="tally">
                 <div><dt>flagged permissions</dt><dd id="stat-perms">0</dd></div>
                 <div><dt>attack-surface flags</dt><dd id="stat-surface">0</dd></div>
@@ -1418,7 +1436,139 @@ async function sendPrompt(text) {
       return `<pre class="code-view ctx">${markup(shown)}</pre><p class="caption">${escapeHtml(f.file)}, line ${f.line}, characters ${(a + 1).toLocaleString()} to ${b.toLocaleString()} of ${L.length.toLocaleString()}, reformatted for reading.</p>`;
     }
 
+    // ---------------------------------------------------------------------------
+    // Purpose profiles: what an extension of each kind needs to do its job.
+    // A capability its stated purpose explains is marked "expected" and counts for
+    // a fifth of its weight; anything else is "beyond its stated purpose".
+    // Expected never means harmless: each note says what to check.
+    // ---------------------------------------------------------------------------
+    const BROAD_HOSTS = ['<all_urls>', '*://*/*', 'https://*/*', 'http://*/*'];
+    const NETWORK = ['fetch()', 'XMLHttpRequest', 'WebSocket'];
+    const EXPECTED_WEIGHT = 0.2;
+
+    const PURPOSE_PROFILES = {
+      vpn: {
+        label: 'VPN or proxy', article: 'a',
+        keywords: /\b(vpn|proxy|unblock\w*|ip changer|hide (?:my )?ip|geo-?unblock)\b/i,
+        permHints: ['proxy'],
+        why: 'Routing your traffic needs the proxy setting, and signing in to the proxy needs request listeners on every site. It does not need page content, what you type, or your shopping.',
+        perms: ['proxy', 'webRequest', 'webRequestBlocking', 'webRequestAuthProvider', 'privacy', 'storage', 'alarms', 'notifications', ...BROAD_HOSTS],
+        indicators: ['Sets a proxy', 'Traffic listener (webRequest)', ...NETWORK],
+        caps: {}
+      },
+      password: {
+        label: 'password manager', article: 'a',
+        keywords: /\b(password\w*|passkeys?|vault|autofill|credentials?|authenticator|2fa|logins?)\b/i,
+        permHints: ['nativeMessaging'],
+        why: 'Filling and saving logins means reading password fields and forms on every site, and syncing the vault to its own service.',
+        perms: ['scripting', 'tabs', 'storage', 'unlimitedStorage', 'clipboardWrite', 'clipboardRead', 'contextMenus', 'idle', 'alarms', 'notifications', 'nativeMessaging', 'privacy', 'webRequest', 'webRequestAuthProvider', 'webNavigation', 'offscreen', ...BROAD_HOSTS],
+        indicators: ['Password field access', 'Form submit interception', 'Keystroke listener', 'Clipboard read', 'Injects scripts into tabs', 'tabs.query', 'Navigation listener', ...NETWORK],
+        caps: {
+          input: 'Reading password fields and sending the vault to its own sync service is the product. Check that sync goes only to its own domain and that the vault is end-to-end encrypted.'
+        }
+      },
+      adblock: {
+        label: 'ad or tracker blocker', article: 'an',
+        keywords: /\b(ad-?\s?block\w*|ads? (?:remover|free|skip\w*)|content (?:blocker|filter)|tracker blocker|anti-?track\w*|block (?:ads|trackers))\b/i,
+        permHints: ['declarativeNetRequest'],
+        why: 'Blocking requires seeing every request, running small scripts in pages and downloading filter lists.',
+        perms: ['declarativeNetRequest', 'declarativeNetRequestFeedback', 'declarativeNetRequestWithHostAccess', 'webRequest', 'webRequestBlocking', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'contextMenus', 'alarms', 'privacy', ...BROAD_HOSTS],
+        indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Remote-updated network rules', 'tabs.query', ...NETWORK],
+        caps: {
+          activity: 'It has to see requests to block them. Check that what it sends out is filter-list downloads, not the pages you visit.',
+          harvest: 'Watching tabs and running scripts in pages is how blocking and element hiding work. Check that page content is not sent anywhere.',
+          remote: 'Filter lists update from servers by design. That is expected as long as they are rules, not code.'
+        }
+      },
+      shopping: {
+        label: 'shopping, coupon or price tool', article: 'a',
+        keywords: /\b(coupons?|cash\s?back|deals?|price (?:tracker|compar\w*|drop\w*|alerts?|history)|shopping|rewards?|promo codes?|discounts?)\b/i,
+        permHints: [],
+        why: 'Finding prices and codes means knowing which shop you are on and reading its product and checkout pages.',
+        perms: ['tabs', 'storage', 'scripting', 'webNavigation', 'alarms', 'notifications', 'contextMenus', ...BROAD_HOSTS],
+        indicators: ['tabs.query', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Targets other platforms', ...NETWORK],
+        caps: {
+          scrape: 'Reading product and checkout pages on shopping sites is how it finds prices and codes.',
+          activity: 'It watches which shop you are on. Check whether it reports only shopping sites or every page you visit.'
+        }
+      },
+      downloader: {
+        label: 'video or media downloader', article: 'a',
+        keywords: /\b(download\w*|video|media|mp3|mp4|save (?:videos?|audio|music)|stream (?:saver|recorder))\b/i,
+        permHints: ['downloads'],
+        why: 'Finding media means watching requests and running code in video pages, sometimes with your sign-in cookies for that same site.',
+        perms: ['downloads', 'webRequest', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'offscreen', 'contextMenus', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', ...BROAD_HOSTS],
+        indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', 'Targets other platforms', 'document.cookie read', ...NETWORK],
+        caps: {
+          activity: 'Spotting media streams means watching requests.',
+          harvest: 'Finding the video on a page means running code in it.',
+          scrape: 'Supporting specific video sites means building their URLs.',
+          session: 'Signed-in media sites need your cookies on their own requests. Check that cookies only go back to the same site.'
+        }
+      },
+      writing: {
+        label: 'writing or grammar assistant', article: 'a',
+        keywords: /\b(grammar|spell\w*|writing|proofread\w*|rewrit\w*|paraphras\w*|tone|autocorrect)\b/i,
+        permHints: [],
+        why: 'Checking your writing means reading what you type in text fields and sending it to its servers for analysis.',
+        perms: ['scripting', 'tabs', 'storage', 'contextMenus', 'alarms', ...BROAD_HOSTS],
+        indicators: ['Keystroke listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
+        caps: {
+          input: 'Reading what you type and sending it for analysis is the product. Check which fields it skips: passwords, card numbers, private messages.'
+        }
+      },
+      recorder: {
+        label: 'screen capture or recording tool', article: 'a',
+        keywords: /\b(screen\s?shots?|screen ?record\w*|screen ?capture|record (?:your )?screen|capture|recorder|video messages?)\b/i,
+        permHints: ['desktopCapture', 'tabCapture'],
+        why: 'Capturing your screen, camera or microphone and uploading the result is the product.',
+        perms: ['desktopCapture', 'tabCapture', 'activeTab', 'scripting', 'tabs', 'offscreen', 'storage', 'downloads', 'notifications', ...BROAD_HOSTS],
+        indicators: ['Screenshot of visible tab', 'Tab or screen recording', 'Camera or microphone', 'Injects scripts into tabs', 'Dynamic Script Injection', ...NETWORK],
+        caps: {
+          screen: 'Capturing and uploading recordings is the product. Check that it records only after you start it.'
+        }
+      },
+      ai: {
+        label: 'AI assistant or summarizer', article: 'an',
+        keywords: /\b(ai|gpt|chat\s?bot|summar\w*|assistant|copilot|ask (?:the |any )?page|chat with)\b/i,
+        permHints: ['sidePanel'],
+        why: 'Answering questions about a page means reading the page and sending it to a model.',
+        perms: ['scripting', 'tabs', 'storage', 'contextMenus', 'sidePanel', 'activeTab', ...BROAD_HOSTS],
+        indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
+        caps: {
+          harvest: 'Reading the page you ask about and sending it to a model is how it works. Check that it reads pages only when you ask.'
+        }
+      },
+      files: {
+        label: 'PDF or file tool', article: 'a',
+        keywords: /\b(pdf|convert\w*|compress\w*|merge|split|file tools?|documents?)\b/i,
+        permHints: [],
+        why: 'Converting files means opening them and, for most tools, uploading them for processing.',
+        perms: ['downloads', 'storage', 'tabs', 'contextMenus', 'scripting', 'offscreen', 'activeTab'],
+        indicators: ['Injects scripts into tabs', ...NETWORK],
+        caps: {}
+      }
+    };
+
+    // Guess the purpose from the extension's own words, with permissions as tie-breakers
+    function detectPurpose(name, description, perms) {
+      let best = null;
+      for (const [id, p] of Object.entries(PURPOSE_PROFILES)) {
+        let s = 0;
+        const n = String(name || '').match(new RegExp(p.keywords.source, 'gi'));
+        const d = String(description || '').match(new RegExp(p.keywords.source, 'gi'));
+        s += (n ? n.length : 0) * 3 + (d ? Math.min(d.length, 3) : 0);
+        s += p.permHints.filter(h => perms.has(h)).length * 2;
+        if (s >= 2 && (!best || s > best.s)) best = { id, s };
+      }
+      return best ? best.id : null;
+    }
+
+    // Inputs of the last audit, so changing the purpose can re-score without re-uploading
+    let lastAuditInputs = null;
+
     function runStaticAnalysis(manifestText, jsFiles, packageName, opts = {}) {
+      lastAuditInputs = { manifestText, jsFiles, packageName, opts };
       lastAuditSources = jsFiles;
       lineCache.clear();
       let manifest = null;
@@ -1428,6 +1578,14 @@ async function sendPrompt(text) {
       const codeFindings = [];
 
       let score = 0;
+
+      // Stated purpose: chosen by the user, or detected from the extension's own name,
+      // description and permissions. null = judge without assuming a purpose.
+      let purposeId = null;
+      let purposeSource = 'none';
+      let profile = null;
+      const isExpectedPerm = (perm) => !!(profile && profile.perms.includes(perm));
+      const isExpectedIndicator = (name) => !!(profile && profile.indicators.includes(name));
 
       // 1. Parse Manifest
       if (manifestText) {
@@ -1441,6 +1599,12 @@ async function sendPrompt(text) {
           });
           score += 10;
         }
+      }
+
+      if (!manifest && opts.purpose && opts.purpose !== 'auto' && PURPOSE_PROFILES[opts.purpose]) {
+        purposeId = opts.purpose;
+        purposeSource = 'chosen';
+        profile = PURPOSE_PROFILES[purposeId];
       }
 
       if (manifest) {
@@ -1464,12 +1628,23 @@ async function sendPrompt(text) {
           });
         }
 
+        if (opts.purpose && opts.purpose !== 'auto') {
+          purposeId = PURPOSE_PROFILES[opts.purpose] ? opts.purpose : null;
+          purposeSource = purposeId ? 'chosen' : 'none-chosen';
+        } else {
+          purposeId = detectPurpose(resolveI18n(manifest.name, manifest, opts.locales),
+            resolveI18n(manifest.description, manifest, opts.locales), allPerms);
+          purposeSource = purposeId ? 'detected' : 'none';
+        }
+        profile = purposeId ? PURPOSE_PROFILES[purposeId] : null;
+
         allPerms.forEach(p => {
           if (/^file:\/\//i.test(p) && p !== 'file:///*') return; // reported once as file:///*
           if (PERMISSION_RULES[p]) {
             const rule = PERMISSION_RULES[p];
-            permFindings.push({ permission: p, severity: rule.severity, desc: rule.desc });
-            score += rule.weight;
+            const expected = isExpectedPerm(p);
+            permFindings.push({ permission: p, severity: rule.severity, desc: rule.desc, expected });
+            score += expected ? Math.round(rule.weight * EXPECTED_WEIGHT) : rule.weight;
           } else if (/^https?:\/\/\*\./.test(p) || p.includes('*')) {
             permFindings.push({
               permission: p,
@@ -1707,7 +1882,7 @@ async function sendPrompt(text) {
       const scoreOnce = (key, weight) => {
         if (scoredIndicators.has(key)) return;
         scoredIndicators.add(key);
-        score += weight;
+        score += isExpectedIndicator(key) ? Math.round(weight * EXPECTED_WEIGHT) : weight;
       };
       const TRACKER_SCORE_CAP = 30;   // max points from known tracker domains
       const ENTROPY_SCORE_CAP = 18;   // max points from high-entropy literals
@@ -2123,11 +2298,14 @@ async function sendPrompt(text) {
         } else {
           continue;
         }
-        capabilities.push({ id: rule.id, title: rule.title, severity, desc: rule.desc, scope, files, evidence });
-        scoreOnce('capability:' + rule.id, CAP_WEIGHT[severity]);
+        const purposeNote = profile && profile.caps[rule.id] ? profile.caps[rule.id] : null;
+        capabilities.push({ id: rule.id, title: rule.title, severity, desc: rule.desc, scope, files, evidence, expected: !!purposeNote, purposeNote });
+        const w = CAP_WEIGHT[severity];
+        scoreOnce('capability:' + rule.id, purposeNote ? Math.round(w * EXPECTED_WEIGHT) : w);
       }
       const sevRank = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
-      capabilities.sort((x, y) => sevRank[x.severity] - sevRank[y.severity]);
+      // Beyond the stated purpose first, then by severity
+      capabilities.sort((x, y) => (x.expected - y.expected) || (sevRank[x.severity] - sevRank[y.severity]));
 
       // Say plainly when part of a file wasn't read
       (opts.truncated || []).forEach(t => {
@@ -2157,8 +2335,9 @@ async function sendPrompt(text) {
         }
       }
 
-      // Most serious first, so a credential on line 45,966 isn't buried under fetch() calls
-      codeFindings.sort((x, y) => (sevRank[x.severity] ?? 4) - (sevRank[y.severity] ?? 4));
+      // Most serious first, so a credential deep in a bundle isn't buried under fetch() calls
+      codeFindings.forEach(f => { f.expected = isExpectedIndicator(f.indicator); });
+      codeFindings.sort((x, y) => ((sevRank[x.severity] ?? 4) - (sevRank[y.severity] ?? 4)) || (x.expected - y.expected));
 
       const finalScore = Math.min(100, Math.round(score));
       const riskLevel = finalScore >= 75 ? 'CRITICAL' : finalScore >= 50 ? 'HIGH' : finalScore >= 25 ? 'MEDIUM' : 'LOW';
@@ -2178,6 +2357,14 @@ async function sendPrompt(text) {
         manifestVersion: manifest?.manifest_version || 'N/A',
         riskScore: finalScore,
         riskLevel,
+        purpose: profile
+          ? { id: purposeId, label: profile.label, article: profile.article, source: purposeSource, why: profile.why }
+          : { id: null, label: null, source: purposeSource },
+        // What the stated purpose doesn't explain: the part "it's designed that way" can't answer
+        beyondPurpose: profile ? [
+          ...capabilities.filter(c => !c.expected).map(c => c.title),
+          ...permFindings.filter(p => !p.expected && (p.severity === 'CRITICAL' || p.severity === 'HIGH')).map(p => `${p.permission} permission`)
+        ] : [],
         capabilities,
         permissions: permFindings,
         attackSurface: surfaceFindings,
@@ -2231,22 +2418,55 @@ async function sendPrompt(text) {
 
       const empty = (text) => `<li class="empty">${text}</li>`;
 
+      // Stated purpose
+      const pur = report.purpose || { id: null, source: 'none' };
+      const forPurpose = pur.id ? `${pur.article} ${pur.label}` : '';
+      const expectedTag = pur.id ? `<span class="tag tag-expected">expected for ${escapeHtml(forPurpose)}</span>` : '';
+      document.getElementById('purpose-select').value = pur.id || 'none';
+      document.getElementById('purpose-source').textContent = {
+        detected: 'Detected from its name and description. Change it if that’s wrong.',
+        chosen: 'Chosen by you.',
+        none: 'No purpose detected. Pick one to separate expected behaviour from the rest.',
+        'none-chosen': 'Judged without assuming a purpose.'
+      }[pur.source] || '';
+      const beyond = report.beyondPurpose || [];
+      document.getElementById('purpose-summary').innerHTML = pur.id
+        ? `${escapeHtml(pur.why)} ` + (beyond.length
+          ? `<strong>Not explained by its purpose:</strong> ${beyond.map(escapeHtml).join('; ')}.`
+          : `<strong>Everything flagged is explained by its stated purpose.</strong> Read the note on each expected item for what to check.`)
+        : '';
+
       const caps = report.capabilities || [];
-      document.getElementById('badge-cap-count').textContent = plural(caps.length, 'pattern', 'patterns');
-      document.getElementById('list-capabilities').innerHTML = caps.length
-        ? caps.map(c => `
+      const capsBeyond = caps.filter(c => !c.expected);
+      const capsExpected = caps.filter(c => c.expected);
+      document.getElementById('badge-cap-count').textContent = pur.id
+        ? `${capsBeyond.length} beyond its purpose, ${capsExpected.length} expected`
+        : plural(caps.length, 'pattern', 'patterns');
+      const capHtml = (c) => `
           <li>
-            <div class="finding-head"><span class="finding-title">${escapeHtml(c.title)}</span>${severityBadgeHtml(c.severity)}</div>
+            <div class="finding-head"><span class="finding-title">${escapeHtml(c.title)}</span><span class="row" style="gap: var(--s-1)">${c.expected ? expectedTag : ''}${severityBadgeHtml(c.severity)}</span></div>
             <p class="finding-desc">${escapeHtml(c.desc)}</p>
+            ${c.expected ? `<p class="purpose-note"><strong>Expected for ${escapeHtml(forPurpose)}.</strong> ${escapeHtml(c.purposeNote)}</p>` : ''}
             <div class="caption">${escapeHtml(c.scope)}, because it found: ${c.evidence.map(e => `<code>${escapeHtml(e)}</code>`).join(', ')}</div>
             <div class="cap-files">${c.files.slice(0, 6).map(escapeHtml).join(', ')}${c.files.length > 6 ? `, and ${c.files.length - 6} more` : ''}</div>
-          </li>`).join('')
-        : empty('No dangerous combinations. Individual findings below may still matter.');
+          </li>`;
+      let capsMarkup;
+      if (!caps.length) {
+        capsMarkup = empty('No dangerous combinations. Individual findings below may still matter.');
+      } else if (pur.id) {
+        capsMarkup =
+          `<li class="group-head">Beyond its stated purpose</li>` +
+          (capsBeyond.length ? capsBeyond.map(capHtml).join('') : empty(`Nothing here: every combination found is explained by it being ${escapeHtml(forPurpose)}.`)) +
+          (capsExpected.length ? `<li class="group-head">Expected for ${escapeHtml(forPurpose)}</li>` + capsExpected.map(capHtml).join('') : '');
+      } else {
+        capsMarkup = caps.map(capHtml).join('');
+      }
+      document.getElementById('list-capabilities').innerHTML = capsMarkup;
 
       document.getElementById('list-permissions').innerHTML = report.permissions.length
         ? report.permissions.map(p => `
           <li>
-            <div class="finding-head"><span class="finding-title"><code>${escapeHtml(p.permission)}</code></span>${severityBadgeHtml(p.severity)}</div>
+            <div class="finding-head"><span class="finding-title"><code>${escapeHtml(p.permission)}</code></span><span class="row" style="gap: var(--s-1)">${p.expected ? expectedTag : ''}${severityBadgeHtml(p.severity)}</span></div>
             <p class="finding-desc">${escapeHtml(p.desc)}</p>
           </li>`).join('')
         : empty('Nothing risky requested. The manifest asks only for low-impact permissions, or none.');
@@ -2281,7 +2501,7 @@ async function sendPrompt(text) {
       document.getElementById('list-code-findings').innerHTML = report.codeFindings.length
         ? report.codeFindings.map((c, i) => `
           <li>
-            <div class="finding-head"><span class="finding-title">${escapeHtml(c.indicator)}</span>${severityBadgeHtml(c.severity)}</div>
+            <div class="finding-head"><span class="finding-title">${escapeHtml(c.indicator)}</span><span class="row" style="gap: var(--s-1)">${c.expected ? expectedTag : ''}${severityBadgeHtml(c.severity)}</span></div>
             <div class="where">${escapeHtml(c.file)}${c.line === '—' ? '' : `, line ${c.line}`}${c.column ? `, column ${c.column}` : ''}, ${escapeHtml(c.category.toLowerCase())}${c.role ? `, runs as ${escapeHtml(c.role)}` : ''}</div>
             ${c.alsoIn ? `<p class="caption">Same code also in ${c.alsoIn.length === 1 ? escapeHtml(c.alsoIn[0]) : `${c.alsoIn.length} other files: ${c.alsoIn.map(escapeHtml).join(', ')}`}</p>` : ''}
             <pre class="evidence">${escapeHtml(c.snippet)}</pre>
@@ -2290,6 +2510,21 @@ async function sendPrompt(text) {
             ${typeof c.line === 'number' ? `<details class="ctx-toggle" data-i="${i}"><summary>Show the code around it</summary><div class="ctx-body"></div></details>` : ''}
           </li>`).join('')
         : empty('No data-sending calls, dynamic code or obfuscation patterns found in the scripts.');
+    }
+
+    // ---------------------------------------------------------------- purpose selector
+    (function fillPurposeSelect() {
+      const sel = document.getElementById('purpose-select');
+      sel.innerHTML = `<option value="none">no particular purpose</option>` +
+        Object.entries(PURPOSE_PROFILES).map(([id, p]) => `<option value="${id}">${p.article} ${escapeHtml(p.label)}</option>`).join('');
+    })();
+
+    function rejudgePurpose(value) {
+      if (!lastAuditInputs) return;
+      const { manifestText, jsFiles, packageName, opts } = lastAuditInputs;
+      runStaticAnalysis(manifestText, jsFiles, packageName, { ...opts, purpose: value });
+      const p = PURPOSE_PROFILES[value];
+      showToast(p ? `Re-scored as ${p.article} ${p.label}: ${lastAuditReport.riskScore} of 100.` : `Re-scored without a purpose: ${lastAuditReport.riskScore} of 100.`);
     }
 
     // ---------------------------------------------------------------- PDF report
@@ -2301,7 +2536,10 @@ async function sendPrompt(text) {
         <h1>${escapeHtml(r.extensionName)}</h1>
         <p>${escapeHtml(r.packageName)}, version ${escapeHtml(String(r.version))}, Manifest V${escapeHtml(String(r.manifestVersion))}. Audited ${escapeHtml(when.toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' }))}.</p>
         ${r.description ? `<p>${escapeHtml(r.description)}</p>` : ''}
-        <p class="score">Risk score ${r.riskScore} of 100: ${sev.label.toLowerCase()} risk.</p>`;
+        <p class="score">Risk score ${r.riskScore} of 100: ${sev.label.toLowerCase()} risk.</p>
+        <p>${r.purpose && r.purpose.id
+          ? `Judged as ${escapeHtml(r.purpose.article + ' ' + r.purpose.label)} (${r.purpose.source === 'chosen' ? 'chosen by the reviewer' : 'detected from its name and description'}). Not explained by that purpose: ${(r.beyondPurpose || []).length ? escapeHtml(r.beyondPurpose.join('; ')) : 'nothing'}.`
+          : 'Judged without assuming a purpose.'}</p>`;
     }
 
     let titleBeforePrint = null;
@@ -2366,12 +2604,19 @@ async function sendPrompt(text) {
           `- **Timestamp:** ${r.timestamp}`,
           `- **Version:** v${r.version} (MV${r.manifestVersion})`,
           `- **Privacy Risk Score:** ${r.riskScore}/100 (${r.riskLevel})`,
+          `- **Judged as:** ${r.purpose && r.purpose.id ? `${r.purpose.article} ${r.purpose.label} (${r.purpose.source === 'chosen' ? 'chosen by the reviewer' : 'detected from its name and description'})` : 'no particular purpose'}`,
+          ...(r.purpose && r.purpose.id ? [
+            ``,
+            `## Not Explained by Its Stated Purpose (${(r.beyondPurpose || []).length})`,
+            r.purpose.why,
+            ...((r.beyondPurpose || []).length ? r.beyondPurpose.map(b => `- ${b}`) : ['- Nothing: everything flagged is explained by its stated purpose.'])
+          ] : []),
           ``,
           `## What the Code Adds Up To (${(r.capabilities || []).length})`,
-          ...(r.capabilities || []).map(c => `- **[${c.severity}]** ${c.title}. ${c.desc}\n  ${c.scope}: ${c.evidence.join(', ')}. Files: ${c.files.join(', ')}`),
+          ...(r.capabilities || []).map(c => `- **[${c.severity}]**${c.expected ? ' **[EXPECTED]**' : ''} ${c.title}. ${c.desc}${c.expected ? `\n  Expected for ${r.purpose.article} ${r.purpose.label}: ${c.purposeNote}` : ''}\n  ${c.scope}: ${c.evidence.join(', ')}. Files: ${c.files.join(', ')}`),
           ``,
           `## Flagged Permissions (${r.permissions.length})`,
-          ...r.permissions.map(p => `- **[${p.severity}]** \`${p.permission}\`: ${p.desc}`),
+          ...r.permissions.map(p => `- **[${p.severity}]**${p.expected ? ' **[EXPECTED]**' : ''} \`${p.permission}\`: ${p.desc}`),
           ``,
           `## Attack Surface Checks (${r.attackSurface.length})`,
           ...r.attackSurface.map(s => `- **[${s.severity}]** ${s.title}: ${s.detail}`),
@@ -2381,7 +2626,7 @@ async function sendPrompt(text) {
           ``,
           `## Code Findings (${r.codeFindings.length})`,
           ...r.codeFindings.map(c => [
-            `- **[${c.severity}]** ${c.indicator} (${mdCode(where(c))})${c.role ? `, runs as ${c.role}` : ''}`,
+            `- **[${c.severity}]**${c.expected ? ' **[EXPECTED]**' : ''} ${c.indicator} (${mdCode(where(c))})${c.role ? `, runs as ${c.role}` : ''}`,
             ...(c.alsoIn ? [`  Same code also in: ${c.alsoIn.join(', ')}`] : []),
             `  ${mdCode(c.snippet)}`,
             ...(c.decoded ? [`  Decodes to: ${mdCode(c.decoded)}`] : []),

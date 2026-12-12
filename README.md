@@ -17,6 +17,8 @@ ExtAudit is a single HTML page that runs entirely in your browser. Files you loa
 - Hard-coded secrets: Base64 strings are decoded in the browser, so a `user:password` pair, a hidden URL or encoded JavaScript shows up as what it is, along with the endpoint it belongs to. API keys, tokens, JWTs, Basic auth headers and private keys are matched too.
 - Every finding opens to the code around it. Minified one-line bundles are reformatted so config objects can be read.
 
+- Judged against its stated purpose: ExtAudit detects what kind of extension it is (VPN, password manager, ad blocker, shopping tool, downloader, writing or AI assistant, screen recorder, PDF tool) from its name and description, and you can change it. Capabilities that purpose needs are marked expected, with a note on what to check, and count for a fifth of their weight. Everything else is listed as "not explained by its purpose", the part "it's designed that way" doesn't answer.
+
 Each indicator counts once toward the 0–100 score, so a large bundle that calls `fetch()` in 200 places isn't marked critical for that alone. Reports export as Markdown or JSON.
 
 **Live monitor.** The page wraps canvas, WebGL, audio, navigator, storage, cookie, `fetch`, XHR and `sendBeacon` APIs, then logs every call made by the built-in probes or your own snippet.
