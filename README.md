@@ -19,6 +19,10 @@ ExtAudit is a single HTML page that runs entirely in your browser. Files you loa
 
 - Judged against its stated purpose: ExtAudit detects what kind of extension it is (VPN, password manager, ad blocker, shopping tool, downloader, writing or AI assistant, screen recorder, PDF tool) from its name and description, and you can change it. Capabilities that purpose needs are marked expected, with a note on what to check, and count for a fifth of their weight. Everything else is listed as "not explained by its purpose", the part "it's designed that way" doesn't answer.
 
+- Their words against their code: paste the extension's privacy policy or store data-use text, and ExtAudit finds promises such as "we don't collect your browsing history" or "your data never leaves your device" and lists what in the report shows the code can do that. For Firefox store links, the listing's own privacy policy is filled in automatically.
+- Store context for Firefox links: developer, daily users, rating, first-published and last-updated dates, and whether Mozilla recommends it.
+- Share links: the report summary is compressed into the link's `#fragment`, which browsers never send to a server, so the report exists only in the link. Decoded secrets are left out of shared links.
+
 Each indicator counts once toward the 0–100 score, so a large bundle that calls `fetch()` in 200 places isn't marked critical for that alone. Reports export as Markdown or JSON.
 
 ## Archived
@@ -35,7 +39,7 @@ Static analysis reads patterns, not intent. A clean report means none of these p
 
 ## Privacy
 
-The page makes one network request: JSZip 3.10.1 from cdnjs, pinned with a Subresource Integrity hash. Auditing from a Firefox store link adds a download from addons.mozilla.org for that add-on only. There is no proxy: nothing about what you audit goes to any other server. Fonts are embedded. Your theme choice is the only thing stored, in your own browser's `localStorage`.
+The page makes one network request: JSZip 3.10.1 from cdnjs, pinned with a Subresource Integrity hash. Auditing from a Firefox store link adds requests to addons.mozilla.org for that add-on's listing, privacy policy and file only. There is no proxy: nothing about what you audit goes to any other server. Fonts are embedded. Your theme choice is the only thing stored, in your own browser's `localStorage`.
 
 ## Credits
 

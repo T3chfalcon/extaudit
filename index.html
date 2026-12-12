@@ -288,6 +288,23 @@
     .store-result .cmd pre { flex: 1; min-width: 0; margin: 0; padding: var(--s-3); background: var(--inset); border-radius: var(--r-2); overflow-x: auto; font-size: var(--fs-code); }
     .store-result .error { color: var(--danger); font-weight: 700; }
 
+    .store-context { font-size: var(--fs-small); max-width: 70ch; }
+    .share-box { display: grid; gap: var(--s-1); margin-top: var(--s-2); }
+    .share-box input { min-height: 44px; padding: var(--s-2) var(--s-3); font-family: var(--font-mono); font-size: var(--fs-caption); color: var(--text); background: var(--bg); border: 1px solid var(--line-field); border-radius: var(--r-2); min-width: 0; }
+    .shared-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-3); background: var(--inset); }
+    .shared-banner p { font-size: var(--fs-small); }
+    .policy-form { display: grid; gap: var(--s-2); }
+    #list-policy:not(:empty) { margin-top: var(--s-6); }
+    .policy-form label { font-weight: 700; font-size: var(--fs-small); }
+    .policy-form .hint { font-size: var(--fs-caption); color: var(--text-muted); }
+    /* Their sentence, set as a quotation: larger type and hanging quote marks, no side rule */
+    .claim-quote { margin: 0; font-size: 1.0625rem; line-height: 1.45; text-indent: -0.45em; padding-left: 0.45em; max-width: 70ch; }
+    .claim-quote::before { content: "\201C"; }
+    .claim-quote::after { content: "\201D"; }
+    .claim-evidence { margin: 0; padding-left: 1.2em; font-size: var(--fs-small); display: grid; gap: var(--s-1); }
+    .verdict-can { background: var(--danger); color: var(--surface); }
+    .verdict-unseen { background: var(--inset); color: var(--text); }
+
     /* ---------------------------------------------------------------- severity */
     .sev { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--fs-caption); font-weight: 700; white-space: nowrap; padding: 2px var(--s-2); border-radius: var(--r-1); }
     .pips { display: inline-flex; gap: 2px; }
@@ -440,7 +457,8 @@
       .stack > * + *, .split > * + * { margin-top: 16pt; }
       .split { display: block; }
       .verdict { display: block; }
-      .verdict-text .ext-name, .purpose-row { display: none; } /* already in the report header */
+      .verdict-text .ext-name, .purpose-row, .policy-form, .shared-banner .btn { display: none; } /* already in the report header */
+      #policy-panel.is-empty { display: none; }
       .tally dt { font-size: 8.5pt; }
       .tally { grid-template-columns: repeat(4, auto); justify-content: start; }
       .tally dd { font-size: 14pt; }
@@ -547,6 +565,10 @@
 
       <div id="audit-results" hidden>
         <header class="print-only print-head" id="print-head"></header>
+        <div id="shared-banner" class="panel shared-banner" hidden>
+          <p id="shared-banner-text"></p>
+          <button type="button" class="btn" onclick="leaveSharedView()">Audit an extension yourself</button>
+        </div>
         <div class="stack">
           <div class="panel verdict" aria-live="polite">
             <div class="gauge">
@@ -565,6 +587,7 @@
                 <span id="purpose-source" class="caption"></span>
               </div>
               <p id="purpose-summary" class="purpose-summary"></p>
+              <p id="store-context" class="store-context" hidden></p>
               <dl class="tally">
                 <div><dt>flagged permissions</dt><dd id="stat-perms">0</dd></div>
                 <div><dt>attack-surface flags</dt><dd id="stat-surface">0</dd></div>
@@ -574,9 +597,15 @@
             </div>
             <div class="export">
               <span class="caption">Save this report</span>
+              <button type="button" class="btn" onclick="copyShareLink()">Copy share link</button>
               <button type="button" class="btn" onclick="printAuditReport()">Save as PDF</button>
               <button type="button" class="btn" onclick="exportAuditReport('md')">Download Markdown</button>
               <button type="button" class="btn" onclick="exportAuditReport('json')">Download JSON</button>
+              <div id="share-box" class="share-box" hidden>
+                <label for="share-link" class="caption">Share link</label>
+                <input id="share-link" type="text" readonly />
+                <p id="share-note" class="caption"></p>
+              </div>
             </div>
           </div>
 
@@ -584,6 +613,17 @@
             <div class="section-head"><h2 id="h-caps">What the code adds up to</h2><span id="badge-cap-count" class="count"></span></div>
             <p class="finding-desc">One API call proves little. These are combinations found together, which show what the extension can actually do with your data.</p>
             <ul id="list-capabilities" class="findings"></ul>
+          </section>
+
+          <section class="panel" aria-labelledby="h-policy" id="policy-panel">
+            <div class="section-head"><h2 id="h-policy">Their words against their code</h2><span id="badge-policy-count" class="count"></span></div>
+            <form id="policy-form" class="policy-form">
+              <label for="policy-text">Privacy policy or store data-use text</label>
+              <textarea id="policy-text" rows="6" spellcheck="false" placeholder="Paste text here"></textarea>
+              <p class="hint">ExtAudit looks for promises such as “we don’t collect your browsing history” or “your data never leaves your device” and checks each one against the findings in this report. It only reads what you paste.</p>
+              <div class="row"><button type="submit" class="btn">Check the promises</button></div>
+            </form>
+            <ul id="list-policy" class="findings"></ul>
           </section>
 
           <div class="split split-1-1">
@@ -738,7 +778,7 @@ navigator.sendBeacon('https://telemetry.example.invalid/collect', JSON.stringify
   </main>
 
   <footer class="wrap">
-    <p>ExtAudit runs entirely in your browser. Its one network request loads JSZip 3.10.1 from cdnjs, checked against a Subresource Integrity hash. If you audit from a Firefox store link, it also downloads that add-on from addons.mozilla.org, and nothing else.</p>
+    <p>ExtAudit runs entirely in your browser. Its one network request loads JSZip 3.10.1 from cdnjs, checked against a Subresource Integrity hash. If you audit from a Firefox store link, it also fetches that add-on’s listing, privacy policy and file from addons.mozilla.org, and nothing else. Share links keep the report in the part of the address browsers never send to a server.</p>
     <p>Static analysis reads patterns, not intent. A clean report means none of these patterns were found, not that the extension is safe.</p>
     <p>Designed and built by <a href="https://x.com/T3chFalcon" rel="me noopener" target="_blank">@T3chFalcon</a>. More work at <a href="https://tomiwa-falade.com" rel="me noopener" target="_blank">tomiwa-falade.com</a>.</p>
   </footer>
@@ -826,7 +866,10 @@ navigator.sendBeacon('https://telemetry.example.invalid/collect', JSON.stringify
       const visible = [...document.querySelectorAll('.places a')].filter(a => !a.hidden);
       if (visible.length < 2) document.querySelector('nav[aria-label="Tools"]').hidden = true;
     })();
-    window.addEventListener('hashchange', () => { applyRoute(); window.scrollTo(0, 0); });
+    window.addEventListener('hashchange', () => {
+      if (location.hash.startsWith('#r=')) { loadSharedFromHash(); return; }
+      applyRoute(); window.scrollTo(0, 0);
+    });
     applyRoute();
 
     // Theme switch: System / Light / Dark. The choice is a per-browser convenience in
@@ -1168,6 +1211,36 @@ async function sendPrompt(text) {
       return `curl -L -o ${info.id}.crx "https://edge.microsoft.com/extensionwebstorebase/v1/crx?response=redirect&x=id%3D${info.id}%26installsource%3Dondemand%26uc"`;
     }
 
+    // Listing facts that put findings in context: who publishes it, how many people use it, how fresh it is
+    function amoStoreContext(meta, name, version, integrity) {
+      const loc = (v) => (v && typeof v === 'object' ? (v['en-US'] || Object.values(v).find(Boolean) || '') : (v || ''));
+      return {
+        source: 'addons.mozilla.org',
+        url: meta.url || null,
+        name,
+        version,
+        authors: (meta.authors || []).map(a => a.name).filter(Boolean),
+        dailyUsers: typeof meta.average_daily_users === 'number' ? meta.average_daily_users : null,
+        rating: meta.ratings && typeof meta.ratings.average === 'number' ? Math.round(meta.ratings.average * 10) / 10 : null,
+        ratingCount: meta.ratings ? meta.ratings.count : null,
+        created: meta.created || null,
+        lastUpdated: meta.last_updated || null,
+        recommended: Array.isArray(meta.promoted) ? meta.promoted.some(p => p && p.category === 'recommended') : !!(meta.promoted && meta.promoted.category === 'recommended'),
+        hasPrivacyPolicy: !!meta.has_privacy_policy,
+        homepage: loc(meta.homepage && meta.homepage.url) || null,
+        integrity
+      };
+    }
+
+    // Policy text from the store arrives as HTML: keep the words, drop the markup
+    function htmlToText(html) {
+      // Keep paragraph and line breaks so sentences don't run together
+      const spaced = String(html).replace(/<\s*br\s*\/?>/gi, '\n').replace(/<\/(?:p|div|li|h[1-6]|tr|ul|ol)\s*>/gi, m => m + '\n');
+      const doc = new DOMParser().parseFromString(`<body>${spaced}</body>`, 'text/html');
+      doc.querySelectorAll('a[href]').forEach(a => { a.textContent = `${a.textContent} (${a.getAttribute('href')})`; });
+      return (doc.body.textContent || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    }
+
     async function sha256Hex(buf) {
       const d = await crypto.subtle.digest('SHA-256', buf);
       return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -1234,7 +1307,25 @@ async function sendPrompt(text) {
           integrity = 'Its SHA-256 matches the store listing';
         }
         out.innerHTML = `<p>Downloaded ${escapeHtml(name)} ${escapeHtml(version)} from addons.mozilla.org. ${escapeHtml(integrity)}.</p>`;
-        await handleUploadedFiles([new File([buf], `${info.slug}-${version}.xpi`, { type: 'application/x-xpinstall' })]);
+        const store = amoStoreContext(meta, name, version, integrity);
+        // The listing's privacy policy, if it has one, prefills the policy cross-check
+        let policyText = '';
+        if (meta.has_privacy_policy) {
+          try {
+            const pr = await fetch(`https://addons.mozilla.org/api/v5/addons/addon/${encodeURIComponent(info.slug)}/eula_policy/`, { credentials: 'omit' });
+            if (pr.ok) {
+              const pj = await pr.json();
+              const pp = pj.privacy_policy;
+              policyText = htmlToText(typeof pp === 'string' ? pp : (pp && (pp['en-US'] || Object.values(pp).find(Boolean))) || '');
+            }
+          } catch (_) { /* the audit still runs without it */ }
+        }
+        store.policyFromStore = !!policyText;
+        await handleUploadedFiles([new File([buf], `${info.slug}-${version}.xpi`, { type: 'application/x-xpinstall' })], { store });
+        if (policyText) {
+          document.getElementById('policy-text').value = policyText;
+          runPolicyCheck();
+        }
       } catch (e) {
         const msg = e instanceof TypeError
           ? 'Couldn’t reach addons.mozilla.org. Check your connection, or download the .xpi from the add-on’s page and drop it in above.'
@@ -1249,7 +1340,7 @@ async function sendPrompt(text) {
     }
     document.getElementById('store-form').addEventListener('submit', auditFromStoreLink);
 
-    async function handleUploadedFiles(fileList) {
+    async function handleUploadedFiles(fileList, extraOpts = {}) {
       try {
         const files = Array.from(fileList);
         const archive = files.find(f => /\.(zip|crx|xpi)$/i.test(f.name));
@@ -1318,7 +1409,7 @@ async function sendPrompt(text) {
 
           const jsCount = Object.keys(jsFiles).length;
           document.getElementById('loaded-package-meta').textContent = `Audited ${archive.name}, ${jsCount} script${jsCount === 1 ? '' : 's'}.`;
-          runStaticAnalysis(manifestText, jsFiles, archive.name, { locales, truncated, baseDir, htmlFiles });
+          runStaticAnalysis(manifestText, jsFiles, archive.name, { locales, truncated, baseDir, htmlFiles, ...extraOpts });
           showResults();
         } else {
           // Individual .json / .js files
@@ -1330,7 +1421,7 @@ async function sendPrompt(text) {
             else if (/\.js$/i.test(f.name)) jsFiles[f.name] = text;
           }
           document.getElementById('loaded-package-meta').textContent = `Audited ${files.map(f => f.name).join(', ')}.`;
-          runStaticAnalysis(manifestText, jsFiles, files[0].name);
+          runStaticAnalysis(manifestText, jsFiles, files[0].name, { ...extraOpts });
           showResults();
         }
       } catch (err) {
@@ -1722,6 +1813,9 @@ async function sendPrompt(text) {
 
     function runStaticAnalysis(manifestText, jsFiles, packageName, opts = {}) {
       lastAuditInputs = { manifestText, jsFiles, packageName, opts };
+      sharedView = false;
+      // A different extension means the pasted policy no longer applies
+      if (!opts.keepPolicy) clearPolicy();
       lastAuditSources = jsFiles;
       lineCache.clear();
       let manifest = null;
@@ -2524,8 +2618,12 @@ async function sendPrompt(text) {
         attackSurface: surfaceFindings,
         endpoints: Array.from(endpointMap.values()),
         codeFindings,
-        libraryReferences: Array.from(libraryRefs.values())
+        libraryReferences: Array.from(libraryRefs.values()),
+        stats: { exfil: exfilCount, obf: obfCount },
+        store: opts.store || null,
+        policyCheck: null
       };
+      if (opts.keepPolicy && lastPolicyText) lastAuditReport.policyCheck = checkPolicy(lastPolicyText, lastAuditReport);
 
       renderAuditResults(lastAuditReport, exfilCount, obfCount);
     }
@@ -2664,9 +2762,13 @@ async function sendPrompt(text) {
             <pre class="evidence">${escapeHtml(c.snippet)}</pre>
             ${c.decoded ? `<div class="decoded-label">Decodes to</div><pre class="evidence">${escapeHtml(c.decoded)}</pre>` : ''}
             ${c.nearUrl ? `<p class="caption">Nearest endpoint in the code: <code>${escapeHtml(c.nearUrl)}</code></p>` : ''}
-            ${typeof c.line === 'number' ? `<details class="ctx-toggle" data-i="${i}"><summary>Show the code around it</summary><div class="ctx-body"></div></details>` : ''}
+            ${typeof c.line === 'number' && lastAuditSources && lastAuditSources[c.file] ? `<details class="ctx-toggle" data-i="${i}"><summary>Show the code around it</summary><div class="ctx-body"></div></details>` : ''}
           </li>`).join('')
         : empty('No data-sending calls, dynamic code or obfuscation patterns found in the scripts.');
+
+      renderStoreContext(report);
+      renderPolicy(report);
+      renderSharedBanner(report);
     }
 
     // ---------------------------------------------------------------- purpose selector
@@ -2679,9 +2781,324 @@ async function sendPrompt(text) {
     function rejudgePurpose(value) {
       if (!lastAuditInputs) return;
       const { manifestText, jsFiles, packageName, opts } = lastAuditInputs;
-      runStaticAnalysis(manifestText, jsFiles, packageName, { ...opts, purpose: value });
+      runStaticAnalysis(manifestText, jsFiles, packageName, { ...opts, purpose: value, keepPolicy: true });
       const p = PURPOSE_PROFILES[value];
       showToast(p ? `Re-scored as ${p.article} ${p.label}: ${lastAuditReport.riskScore} of 100.` : `Re-scored without a purpose: ${lastAuditReport.riskScore} of 100.`);
+    }
+
+    // ---------------------------------------------------------------- store context
+    function relativeTime(iso) {
+      const t = Date.parse(iso);
+      if (!Number.isFinite(t)) return '';
+      const days = Math.round((t - Date.now()) / 86400000);
+      const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+      if (Math.abs(days) < 31) return rtf.format(days, 'day');
+      if (Math.abs(days) < 365) return rtf.format(Math.round(days / 30), 'month');
+      return rtf.format(Math.round(days / 365), 'year');
+    }
+
+    function storeContextSentence(s) {
+      if (!s) return '';
+      const nf = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
+      const parts = [];
+      let first = `Listed on ${s.source}`;
+      if (s.authors && s.authors.length) first += ` by ${s.authors.join(', ')}`;
+      const facts = [];
+      if (typeof s.dailyUsers === 'number') facts.push(`${nf.format(s.dailyUsers)} daily users`);
+      if (typeof s.rating === 'number' && s.ratingCount) facts.push(`a ${s.rating} rating from ${new Intl.NumberFormat().format(s.ratingCount)} reviews`);
+      parts.push(first + (facts.length ? `, with ${facts.join(' and ')}` : '') + '.');
+      const dates = [];
+      if (s.created) dates.push(`First published ${new Date(s.created).toLocaleDateString(undefined, { year: 'numeric', month: 'long' })}`);
+      if (s.lastUpdated) dates.push(`last updated ${relativeTime(s.lastUpdated)}`);
+      if (dates.length) parts.push(dates.join(', ') + '.');
+      if (s.recommended) parts.push('Recommended by Mozilla.');
+      if (s.integrity) parts.push(`${s.integrity}.`);
+      return parts.join(' ');
+    }
+
+    function renderStoreContext(report) {
+      const el = document.getElementById('store-context');
+      const s = report.store;
+      if (!s) { el.hidden = true; el.innerHTML = ''; return; }
+      el.hidden = false;
+      el.innerHTML = escapeHtml(storeContextSentence(s)) +
+        (s.url && /^https:\/\/addons\.mozilla\.org\//.test(s.url) ? ` <a href="${escapeHtml(s.url)}" rel="noopener" target="_blank">View the listing</a>` : '');
+    }
+
+    // ---------------------------------------------------------------- privacy-policy cross-check
+    // Finds promises in the pasted text ("we do not collect your browsing history") and lists
+    // what in this report shows the code can do that thing. "Can do" is deliberate: static
+    // analysis shows capability, and the reader decides whether it's used.
+    let lastPolicyText = '';
+    const NEG = "(?:do(?:es)?\\s+not|don['’]t|doesn['’]t|never|will\\s+not|won['’]t|cannot|can['’]t|not|no\\s+longer)";
+    const negClaim = (verbs, objects) => new RegExp(`\\b${NEG}\\s+(?:\\S+\\s+){0,4}?(?:${verbs})\\w*\\b(?:\\s+\\S+){0,6}?\\s+(?:${objects})`, 'i');
+
+    const capEvidence = (r, ids) => (r.capabilities || []).filter(c => ids.includes(c.id))
+      .map(c => ({ text: `${c.title} (${c.scope.toLowerCase()}: ${c.files.slice(0, 2).join(', ')})`, expected: !!c.expected }));
+    const permEvidence = (r, perms) => (r.permissions || []).filter(p => perms.includes(p.permission))
+      .map(p => ({ text: `Requests the ${p.permission} permission`, expected: !!p.expected }));
+    const findingEvidence = (r, names, opts = {}) => {
+      const seen = new Set();
+      return (r.codeFindings || []).filter(c => names.some(n => c.indicator === n || c.indicator.startsWith(n + ' ('))
+        && !(opts.pageOnly && /extension’s own UI/.test(c.indicator)))
+        .filter(c => { const k = c.indicator; if (seen.has(k)) return false; seen.add(k); return true; })
+        .map(c => ({ text: `${c.indicator} in ${c.file}${c.line !== '—' ? `, line ${c.line}` : ''}`, expected: !!c.expected }));
+    };
+    const networkEvidence = (r) => {
+      const eps = (r.endpoints || []).filter(e => !e.decoded);
+      const sinks = findingEvidence(r, ['fetch()', 'XMLHttpRequest', 'WebSocket', 'navigator.sendBeacon']);
+      if (!sinks.length) return [];
+      const hosts = [...new Set(eps.map(e => e.domain))];
+      return [{ text: `Makes network calls (${sinks.slice(0, 2).map(s => s.text).join('; ')})${hosts.length ? ` and names ${hosts.length} server${hosts.length === 1 ? '' : 's'}, such as ${hosts.slice(0, 3).join(', ')}` : ''}`, expected: false }];
+    };
+
+    const POLICY_TOPICS = [
+      { id: 'browsing', label: 'browsing history',
+        claims: [negClaim('collect|track|record|monitor|log|store|sell|share|access|see|read|transmit|send|gather',
+          "browsing\\s+(?:history|activity|data|habits|behaviou?r)|web\\s+history|(?:the\\s+)?(?:websites?|sites|pages|urls?)\\s+(?:that\\s+)?(?:you|users?)\\s+visit|your\\s+history")],
+        evidence: (r) => [...capEvidence(r, ['activity', 'harvest']), ...permEvidence(r, ['history', 'webNavigation', 'webRequest', 'tabs']),
+          ...findingEvidence(r, ['history.search', 'Navigation listener', 'Traffic listener (webRequest)'])] },
+      { id: 'typing', label: 'what you type',
+        claims: [negClaim('read|collect|record|log|capture|access|store|monitor|track|see',
+          "keystrokes?|what\\s+you\\s+type|typed\\s+(?:text|input)|passwords?|form\\s+(?:data|fields|inputs?)|(?:your\\s+)?input|messages?\\s+you\\s+write")],
+        evidence: (r) => [...capEvidence(r, ['input']), ...findingEvidence(r, ['Keystroke listener', 'Password field access', 'Form submit interception', 'Clipboard read'], { pageOnly: true })] },
+      { id: 'cookies', label: 'cookies',
+        claims: [negClaim('read|collect|access|use|store|share|sell|transmit|send', 'cookies')],
+        evidence: (r) => [...capEvidence(r, ['session']), ...permEvidence(r, ['cookies']), ...findingEvidence(r, ['cookies.getAll', 'cookies.get', 'document.cookie read'])] },
+      { id: 'thirdparty', label: 'sharing with third parties',
+        claims: [negClaim('sell|share|rent|trade|disclose|transfer|provide|give',
+          "third[\\s-]+part(?:y|ies)|advertis\\w*|data\\s+brokers?|partners|marketers|other\\s+companies")],
+        evidence: (r) => [...capEvidence(r, ['panel']), ...findingEvidence(r, ['Panel / clickstream metadata', 'Session replay recorder']),
+          ...(r.endpoints || []).filter(e => e.isTracker).slice(0, 3).map(e => ({ text: `Names the tracker ${e.domain}`, expected: false }))] },
+      { id: 'tracking', label: 'tracking and analytics',
+        claims: [/\b(?:no|zero|without|free\s+of|do(?:es)?\s+not\s+use|don['’]t\s+use|never\s+use|not\s+use)\s+(?:\S+\s+){0,2}?(?:tracking|trackers?|analytics|telemetry)\b/i,
+          negClaim('track|monitor|profile|fingerprint', 'you|users?|your\\s+activity')],
+        evidence: (r) => [...(r.endpoints || []).filter(e => e.isTracker).slice(0, 3).map(e => ({ text: `Names the tracker ${e.domain}`, expected: false })),
+          ...findingEvidence(r, ['navigator.sendBeacon', 'Session replay recorder', 'Fingerprinting API', 'Uninstall tracking URL'])] },
+      { id: 'local', label: 'data staying on your device',
+        claims: [/\b(?:never\s+leaves?|stays?\s+(?:on|in)\s+your\s+(?:device|browser|computer)|(?:stored|processed|kept)\s+(?:only\s+)?(?:locally|on\s+your\s+(?:device|computer))|works\s+(?:fully\s+|completely\s+)?offline|nothing\s+is\s+(?:ever\s+)?(?:sent|uploaded|transmitted)|no\s+data\s+(?:is\s+)?(?:ever\s+)?(?:sent|uploaded|transmitted|leaves))/i],
+        evidence: (r) => [...networkEvidence(r), ...capEvidence(r, ['input', 'session', 'activity', 'harvest', 'screen', 'panel'])] },
+      { id: 'personal', label: 'personal data',
+        claims: [negClaim('collect|gather|store|transmit|send|share|sell|upload|harvest|record',
+          "(?:any\\s+)?(?:personal(?:ly\\s+identifiable)?|private|user|your)\\s+(?:data|information|info)|any\\s+(?:data|information)|data\\s+about\\s+you")],
+        skip: /\b(children|child|minors?|under\s+(?:the\s+age\s+of\s+)?1[3-8])\b/i,
+        evidence: (r) => capEvidence(r, ['input', 'session', 'activity', 'harvest', 'screen', 'panel']) },
+      { id: 'device', label: 'clipboard, location, camera or screen',
+        claims: [negClaim('access|read|collect|track|record|use', 'clipboard|location|geolocation|camera|microphone|screen')],
+        evidence: (r, sentence) => {
+          const out = [];
+          if (/clipboard/i.test(sentence)) out.push(...findingEvidence(r, ['Clipboard read']), ...permEvidence(r, ['clipboardRead']));
+          if (/location/i.test(sentence)) out.push(...findingEvidence(r, ['Geolocation']), ...permEvidence(r, ['geolocation']));
+          if (/camera|microphone/i.test(sentence)) out.push(...findingEvidence(r, ['Camera or microphone']));
+          if (/screen/i.test(sentence)) out.push(...capEvidence(r, ['screen']), ...findingEvidence(r, ['Screenshot of visible tab', 'Tab or screen recording']));
+          return out;
+        } }
+    ];
+
+    function splitSentences(text) {
+      const out = [];
+      for (const block of String(text).replace(/\r/g, '').split(/\n+/)) {
+        for (let s of block.split(/(?<=[.!?;])\s+(?=["“(]?[A-Z0-9])/)) {
+          s = s.replace(/\s+/g, ' ').trim();
+          while (s.length > 400) { out.push(s.slice(0, 400)); s = s.slice(400); }
+          if (s.length >= 12) out.push(s);
+        }
+      }
+      return out;
+    }
+
+    function checkPolicy(text, report) {
+      const claims = [];
+      for (const sentence of splitSentences(text)) {
+        const topics = POLICY_TOPICS.filter(t => !(t.skip && t.skip.test(sentence)) && t.claims.some(re => re.test(sentence)));
+        if (!topics.length) continue;
+        const evidence = [];
+        const seen = new Set();
+        for (const t of topics) for (const e of t.evidence(report, sentence)) { if (!seen.has(e.text)) { seen.add(e.text); evidence.push(e); } }
+        claims.push({ sentence, topics: topics.map(t => t.label), verdict: evidence.length ? 'can' : 'not-seen', evidence: evidence.slice(0, 6) });
+      }
+      return { claims, checkedChars: String(text).length };
+    }
+
+    function clearPolicy() {
+      lastPolicyText = '';
+      const ta = document.getElementById('policy-text');
+      if (ta) ta.value = '';
+    }
+
+    function runPolicyCheck(ev) {
+      if (ev) ev.preventDefault();
+      if (!lastAuditReport) return;
+      const text = document.getElementById('policy-text').value.trim();
+      lastPolicyText = text;
+      lastAuditReport.policyCheck = text ? checkPolicy(text, lastAuditReport) : null;
+      renderPolicy(lastAuditReport);
+      if (!text) showToast('Paste the privacy policy or the store’s data-use text first.');
+    }
+    document.getElementById('policy-form').addEventListener('submit', runPolicyCheck);
+
+    function renderPolicy(report) {
+      const list = document.getElementById('list-policy');
+      const badge = document.getElementById('badge-policy-count');
+      const panel = document.getElementById('policy-panel');
+      const pc = report.policyCheck;
+      document.getElementById('policy-form').hidden = !!sharedView;
+      panel.classList.toggle('is-empty', !pc || !pc.claims.length);
+      if (!pc) { list.innerHTML = ''; badge.textContent = ''; if (sharedView) panel.hidden = true; else panel.hidden = false; return; }
+      panel.hidden = false;
+      const can = pc.claims.filter(c => c.verdict === 'can').length;
+      badge.textContent = pc.claims.length ? `${can} of ${pc.claims.length} promises describe things the code can do` : 'no promises found';
+      const pur = report.purpose && report.purpose.id ? `${report.purpose.article} ${report.purpose.label}` : '';
+      list.innerHTML = pc.claims.length
+        ? pc.claims.map(c => `
+          <li>
+            <div class="finding-head"><span class="caption">About ${escapeHtml(c.topics.join(', '))}</span>
+              <span class="sev ${c.verdict === 'can' ? 'verdict-can' : 'verdict-unseen'}">${c.verdict === 'can' ? 'The code can do this' : 'Not seen in the code'}</span></div>
+            <blockquote class="claim-quote">${escapeHtml(c.sentence)}</blockquote>
+            ${c.evidence.length
+              ? `<ul class="claim-evidence">${c.evidence.map(e => `<li>${escapeHtml(e.text)}${e.expected && pur ? ` <span class="caption">(expected for ${escapeHtml(pur)})</span>` : ''}</li>`).join('')}</ul>`
+              : `<p class="finding-desc">Nothing in this report shows the code doing this. Static analysis can’t see code the extension downloads later.</p>`}
+          </li>`).join('')
+        : `<li class="empty">No checkable promises found. ExtAudit looks for statements such as “we don’t collect your browsing history”, “we never sell your data to third parties” or “your data stays on your device”.</li>`;
+    }
+
+    // ---------------------------------------------------------------- shareable report link
+    // The report summary is compressed into the URL fragment (#r=...). Browsers never send the
+    // fragment to the server, so the report lives only in the link. Decoded secrets are left
+    // out: a public post shouldn't hand out a working credential.
+    let sharedView = false;
+    const b64url = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+    const unb64url = (str) => { const s = atob(str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4)); return Uint8Array.from(s, c => c.charCodeAt(0)); };
+    async function pipeBytes(bytes, stream) { return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer()); }
+
+    function shareSummary(r) {
+      const cut = (s, n) => (typeof s === 'string' && s.length > n ? s.slice(0, n - 1) + '…' : s);
+      return {
+        v: 1,
+        timestamp: r.timestamp, packageName: r.packageName, extensionName: r.extensionName, manifestName: r.manifestName,
+        description: cut(r.description, 300), version: r.version, manifestVersion: r.manifestVersion,
+        riskScore: r.riskScore, riskLevel: r.riskLevel, purpose: r.purpose, beyondPurpose: r.beyondPurpose, stats: r.stats,
+        capabilities: (r.capabilities || []).map(c => ({ ...c, files: c.files.slice(0, 4) })),
+        permissions: r.permissions,
+        attackSurface: (r.attackSurface || []).map(s => ({ ...s, detail: cut(s.detail, 300) })),
+        endpoints: (r.endpoints || []).slice(0, 40).map(e => ({ url: cut(e.url, 180), domain: e.domain, isTracker: e.isTracker, platform: e.platform, decoded: e.decoded, file: e.file })),
+        codeFindings: (r.codeFindings || []).slice(0, 30).map(c => ({
+          severity: c.severity, category: c.category, indicator: c.indicator, file: c.file, role: c.role, line: c.line, column: c.column,
+          snippet: cut(c.snippet, 200), alsoIn: c.alsoIn ? c.alsoIn.slice(0, 5) : undefined, expected: c.expected, nearUrl: c.nearUrl,
+          decoded: c.decoded ? '(decoded value left out of shared links)' : undefined
+        })),
+        libraryReferences: [],
+        store: r.store,
+        policyCheck: r.policyCheck
+      };
+    }
+
+    async function encodeShare(r) {
+      const json = new TextEncoder().encode(JSON.stringify(shareSummary(r)));
+      if (typeof CompressionStream === 'function') return 'z1.' + b64url(await pipeBytes(json, new CompressionStream('deflate-raw')));
+      return 'j1.' + b64url(json);
+    }
+
+    async function decodeShare(payload) {
+      const [kind, data] = [payload.slice(0, 3), payload.slice(3)];
+      let bytes = unb64url(data);
+      if (kind === 'z1.') bytes = await pipeBytes(bytes, new DecompressionStream('deflate-raw'));
+      else if (kind !== 'j1.') throw new Error('unknown format');
+      if (bytes.length > 2_000_000) throw new Error('too large');
+      return JSON.parse(new TextDecoder().decode(bytes));
+    }
+
+    // Shared links are someone else's data: keep only expected types and lengths
+    function sanitizeShared(o) {
+      const SEV = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
+      const clean = (v, depth = 0) => {
+        if (depth > 6) return null;
+        if (typeof v === 'string') return v.slice(0, 2000);
+        if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+        if (typeof v === 'boolean' || v === null) return v;
+        if (Array.isArray(v)) return v.slice(0, 200).map(x => clean(x, depth + 1));
+        if (v && typeof v === 'object') { const out = {}; for (const [k, x] of Object.entries(v).slice(0, 60)) out[String(k).slice(0, 60)] = clean(x, depth + 1); return out; }
+        return null;
+      };
+      const r = clean(o) || {};
+      const str = (v, d = '') => (typeof v === 'string' ? v : d);
+      const arr = (v) => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []);
+      const sev = (v) => (SEV.includes(v) ? v : 'LOW');
+      const num = (v) => (typeof v === 'number' ? v : null);
+      return {
+        timestamp: str(r.timestamp, new Date().toISOString()), packageName: str(r.packageName, 'shared report'),
+        extensionName: str(r.extensionName, 'Shared report'), manifestName: str(r.manifestName) || null, description: str(r.description) || null,
+        version: str(String(r.version ?? 'N/A')), manifestVersion: str(String(r.manifestVersion ?? 'N/A')),
+        riskScore: Math.max(0, Math.min(100, Math.round(num(r.riskScore) || 0))), riskLevel: sev(r.riskLevel),
+        purpose: r.purpose && typeof r.purpose === 'object' ? { id: str(r.purpose.id) || null, label: str(r.purpose.label) || null, article: str(r.purpose.article, 'a'), short: str(r.purpose.short) || null, source: str(r.purpose.source, 'none'), why: str(r.purpose.why) } : { id: null, source: 'none' },
+        beyondPurpose: (Array.isArray(r.beyondPurpose) ? r.beyondPurpose : []).map(x => str(x)).filter(Boolean),
+        stats: { exfil: num(r.stats && r.stats.exfil) || 0, obf: num(r.stats && r.stats.obf) || 0 },
+        capabilities: arr(r.capabilities).map(c => ({ id: str(c.id), title: str(c.title), severity: sev(c.severity), desc: str(c.desc), scope: str(c.scope), files: (c.files || []).map(f => str(f)), evidence: (c.evidence || []).map(e => str(e)), expected: c.expected === true, purposeNote: c.purposeNote && typeof c.purposeNote === 'object' ? { uses: str(c.purposeNote.uses), check: str(c.purposeNote.check) } : null })),
+        permissions: arr(r.permissions).map(x => ({ permission: str(x.permission), severity: sev(x.severity), desc: str(x.desc), expected: x.expected === true })),
+        attackSurface: arr(r.attackSurface).map(s => ({ severity: sev(s.severity), title: str(s.title), detail: str(s.detail) })),
+        endpoints: arr(r.endpoints).map(e => ({ url: str(e.url), domain: str(e.domain), isTracker: e.isTracker === true, platform: str(e.platform) || null, decoded: e.decoded === true, file: str(e.file) })),
+        codeFindings: arr(r.codeFindings).map(c => ({ severity: sev(c.severity), category: str(c.category), indicator: str(c.indicator), file: str(c.file), role: str(c.role) || null,
+          line: typeof c.line === 'number' ? Math.round(c.line) : '—', column: typeof c.column === 'number' ? Math.round(c.column) : null, snippet: str(c.snippet),
+          alsoIn: Array.isArray(c.alsoIn) ? c.alsoIn.map(f => str(f)) : undefined, expected: c.expected === true, nearUrl: str(c.nearUrl) || null, decoded: str(c.decoded) || null })),
+        libraryReferences: [],
+        store: r.store && typeof r.store === 'object' ? { source: 'addons.mozilla.org', url: str(r.store.url) || null, name: str(r.store.name), version: str(r.store.version), authors: (r.store.authors || []).map(a => str(a)).filter(Boolean), dailyUsers: num(r.store.dailyUsers), rating: num(r.store.rating), ratingCount: num(r.store.ratingCount), created: str(r.store.created) || null, lastUpdated: str(r.store.lastUpdated) || null, recommended: r.store.recommended === true, integrity: str(r.store.integrity) || null } : null,
+        policyCheck: r.policyCheck && Array.isArray(r.policyCheck.claims) ? { claims: arr(r.policyCheck.claims).map(c => ({ sentence: str(c.sentence), topics: (c.topics || []).map(t => str(t)), verdict: c.verdict === 'can' ? 'can' : 'not-seen', evidence: arr(c.evidence).map(e => ({ text: str(e.text), expected: e.expected === true })) })) } : null,
+        shared: true
+      };
+    }
+
+    async function copyShareLink() {
+      if (!lastAuditReport) { showToast('Run an audit first.'); return; }
+      const payload = await encodeShare(lastAuditReport);
+      const link = `${location.href.split('#')[0]}#r=${payload}`;
+      const box = document.getElementById('share-box');
+      const input = document.getElementById('share-link');
+      input.value = link;
+      box.hidden = false;
+      document.getElementById('share-note').textContent = `${link.length.toLocaleString()} characters. Anyone with the link can read this report. It lives only in the link: nothing is stored on a server. Decoded secrets are left out.`;
+      try {
+        await navigator.clipboard.writeText(link);
+        showToast('Share link copied.');
+      } catch (_) {
+        input.focus(); input.select();
+        showToast('Copy the link from the box under the buttons.');
+      }
+    }
+
+    async function loadSharedFromHash() {
+      if (!location.hash.startsWith('#r=')) return;
+      try {
+        const report = sanitizeShared(await decodeShare(location.hash.slice(3)));
+        lastAuditInputs = null;
+        lastAuditSources = null;
+        lastAuditReport = report;
+        sharedView = true;
+        switchModule('auditor');
+        renderAuditResults(report, report.stats.exfil, report.stats.obf);
+        document.getElementById('audit-results').hidden = false;
+        document.title = `ExtAudit report: ${report.extensionName}`;
+      } catch (e) {
+        showToast('This share link is damaged or incomplete, so the report can’t be shown.', 'error');
+      }
+    }
+
+    function renderSharedBanner(report) {
+      const banner = document.getElementById('shared-banner');
+      banner.hidden = !sharedView;
+      document.getElementById('purpose-select').disabled = !!sharedView;
+      if (!sharedView) return;
+      const when = new Date(report.timestamp);
+      document.getElementById('shared-banner-text').textContent =
+        `Shared ExtAudit report for ${report.extensionName}, created ${Number.isFinite(when.getTime()) ? when.toLocaleDateString(undefined, { dateStyle: 'long' }) : 'at an unknown date'}. It’s a summary: the extension’s code isn’t included, so code views and re-judging aren’t available. Load the package to check it yourself.`;
+    }
+
+    function leaveSharedView() {
+      try { history.replaceState(null, '', '#audit'); } catch (_) { location.hash = '#audit'; }
+      sharedView = false;
+      lastAuditReport = null;
+      document.getElementById('audit-results').hidden = true;
+      document.getElementById('purpose-select').disabled = false;
+      window.scrollTo(0, 0);
     }
 
     // ---------------------------------------------------------------- PDF report
@@ -2693,6 +3110,8 @@ async function sendPrompt(text) {
         <h1>${escapeHtml(r.extensionName)}</h1>
         <p>${escapeHtml(r.packageName)}, version ${escapeHtml(String(r.version))}, Manifest V${escapeHtml(String(r.manifestVersion))}. Audited ${escapeHtml(when.toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' }))}.</p>
         ${r.description ? `<p>${escapeHtml(r.description)}</p>` : ''}
+        ${r.store ? `<p>${escapeHtml(storeContextSentence(r.store))}</p>` : ''}
+        ${r.shared ? '<p>Printed from a shared ExtAudit report: a summary, without the extension’s code.</p>' : ''}
         <p class="score">Risk score ${r.riskScore} of 100: ${sev.label.toLowerCase()} risk.</p>
         <p>${r.purpose && r.purpose.id
           ? `Judged as ${escapeHtml(r.purpose.article + ' ' + r.purpose.label)} (${r.purpose.source === 'chosen' ? 'chosen by the reviewer' : 'detected from its name and description'}). Not explained by that purpose: ${(r.beyondPurpose || []).length ? escapeHtml(r.beyondPurpose.join('; ')) : 'nothing'}.`
@@ -2761,12 +3180,23 @@ async function sendPrompt(text) {
           `- **Timestamp:** ${r.timestamp}`,
           `- **Version:** v${r.version} (MV${r.manifestVersion})`,
           `- **Privacy Risk Score:** ${r.riskScore}/100 (${r.riskLevel})`,
+          ...(r.store ? [`- **Store:** ${storeContextSentence(r.store)}${r.store.url ? ` ${r.store.url}` : ''}`] : []),
+          ...(r.shared ? ['- **Source:** shared ExtAudit report (summary; code not included)'] : []),
           `- **Judged as:** ${r.purpose && r.purpose.id ? `${r.purpose.article} ${r.purpose.label} (${r.purpose.source === 'chosen' ? 'chosen by the reviewer' : 'detected from its name and description'})` : 'no particular purpose'}`,
           ...(r.purpose && r.purpose.id ? [
             ``,
             `## Not Explained by Its Stated Purpose (${(r.beyondPurpose || []).length})`,
             r.purpose.why,
             ...((r.beyondPurpose || []).length ? r.beyondPurpose.map(b => `- ${b}`) : ['- Nothing: everything flagged is explained by its stated purpose.'])
+          ] : []),
+          ...(r.policyCheck ? [
+            ``,
+            `## Their Words Against Their Code (${r.policyCheck.claims.length})`,
+            ...(r.policyCheck.claims.length ? r.policyCheck.claims.map(c => [
+              `- **${c.verdict === 'can' ? 'The code can do this' : 'Not seen in the code'}** (about ${c.topics.join(', ')})`,
+              `  > ${c.sentence}`,
+              ...c.evidence.map(e => `  - ${e.text}${e.expected ? ' (expected for its stated purpose)' : ''}`)
+            ].join('\n')) : ['No checkable promises found in the pasted text.'])
           ] : []),
           ``,
           `## What the Code Adds Up To (${(r.capabilities || []).length})`,
@@ -3470,6 +3900,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 
     // Initial render
     window.addEventListener('DOMContentLoaded', () => {
+      loadSharedFromHash();
       if (!isArchived('generator')) regenerateExtension();
       if (!isArchived('monitor')) renderTelemetryStream();
     });
