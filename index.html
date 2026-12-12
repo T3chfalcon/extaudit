@@ -1293,7 +1293,10 @@ async function sendPrompt(text) {
       { name: 'JSON Web Token', re: /eyJ[A-Za-z0-9_-]{8,2000}\.eyJ[A-Za-z0-9_-]{8,4000}\.[A-Za-z0-9_-]{0,2000}/g, severity: 'HIGH', weight: 10 },
       { name: 'Basic auth header', re: /Basic\s{1,4}[A-Za-z0-9+/]{12,2048}={0,2}/g, severity: 'CRITICAL', weight: 15, decode: true },
       { name: 'Credentials inside a URL', re: /https?:\/\/[^\s:@/"'`]{1,64}:[^\s@/"'`]{1,64}@[a-zA-Z0-9.-]{1,253}/g, severity: 'CRITICAL', weight: 15 },
-      { name: 'Private key', re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/g, severity: 'CRITICAL', weight: 15 }
+      // Needs a body after the header (escaped newline, Base64, or the header ending its line,
+      // since the scanner reads line by line), so a format
+      // check like indexOf("-----BEGIN PRIVATE KEY-----") isn't reported as a key
+      { name: 'Private key', re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----(?:(?:\\r)?\\n|\r?\n|[A-Za-z0-9+/]{16,64}|[ \t]*$)/g, severity: 'CRITICAL', weight: 15 }
     ];
 
     // Social and shopping sites an extension may template URLs for (scraping targets)
@@ -1501,13 +1504,18 @@ async function sendPrompt(text) {
         const cspRaw = typeof manifest.content_security_policy === 'string'
           ? manifest.content_security_policy
           : (manifest.content_security_policy?.extension_pages || '');
-        // Match the 'unsafe-eval' / 'unsafe-inline' keywords only as whole tokens, so the
-        // MV3-permitted 'wasm-unsafe-eval' does not register as a weak CSP.
-        if (/(?:^|[\s;'])unsafe-(?:eval|inline)\b|https?:\/\//i.test(cspRaw)) {
+        // Only the directive that governs scripts matters here: script-src, or default-src
+        // when there is no script-src. style-src 'unsafe-inline' or connect-src https://...
+        // say nothing about code execution. Keywords are matched as whole tokens, so the
+        // MV3-permitted 'wasm-unsafe-eval' does not register.
+        const scriptDirective = cspRaw.match(/(?:^|;)\s*script-src\s+([^;]+)/i)?.[1]
+          || cspRaw.match(/(?:^|;)\s*default-src\s+([^;]+)/i)?.[1]
+          || '';
+        if (/(?:^|[\s'])unsafe-(?:eval|inline)\b|https?:\/\//i.test(scriptDirective)) {
           surfaceFindings.push({
             severity: 'CRITICAL',
             title: 'Weak Content Security Policy (CSP)',
-            detail: `CSP permits unsafe execution or remote scripts: "${cspRaw}"`
+            detail: `The script policy permits unsafe execution or remote scripts: "${scriptDirective.trim()}" (full policy: "${cspRaw}")`
           });
           score += 20;
         }
@@ -1635,7 +1643,8 @@ async function sendPrompt(text) {
         { name: 'Password field access', regex: /(?:querySelector(?:All)?|closest|matches|\$|jQuery)\s*\(\s*['"`][^'"`]{0,200}?\[\s*type\s*=\s*\\?['"]?password|\.type\s*===?\s*['"]password['"]|['"]password['"]\s*===?\s*[\w$.]{1,40}\.type\b|getAttribute\s*\(\s*['"]type['"]\s*\)\s*===?\s*['"]password['"]/,
           // Framework helpers test text||search||tel||url||password||contentEditable to manage focus;
           // harvesters look for password specifically
-          ignoreNear: /contentEditable|documentMode|["']search["']\s*===|===\s*["']search["']/, pageOnly: true, severity: 'HIGH', cat: 'Surveillance', weight: 14 },
+          // ...and CSS-in-JS spacing for password inputs (padding next to the reveal button)
+          ignoreNear: /contentEditable|documentMode|["']search["']\s*===|===\s*["']search["']|padding/i, pageOnly: true, severity: 'HIGH', cat: 'Surveillance', weight: 14 },
         { name: 'Form submit interception', regex: /addEventListener\s*\(\s*['"]submit['"]/, pageOnly: true, severity: 'MEDIUM', cat: 'Surveillance', weight: 6 },
         { name: 'document.cookie read', regex: /document\.cookie(?!\s*=[^=])/, severity: 'MEDIUM', cat: 'Data Access Sink', weight: 6 },
         { name: 'Geolocation', regex: /navigator\.geolocation\.(?:getCurrentPosition|watchPosition)/, severity: 'HIGH', cat: 'Surveillance', weight: 12 },
@@ -1651,15 +1660,20 @@ async function sendPrompt(text) {
         // Not a definition (function fetch(...)) and not a local helper called with a bare
         // keyword, e.g. an RSS parser's fetch("summary", node)
         // Bare fetch( or window./self./globalThis.fetch( only: http.fetch(), this._$fetch() are wrappers
-        { name: 'fetch()', regex: /(?<!function\s{0,4})(?:(?<![.$\w])|(?<![.$\w])(?:window|self|globalThis)\.)fetch\s*\(/, ignoreAt: /^(?:(?:window|self|globalThis)\.)?fetch\s*\(\s*(['"])(?!https?:|\/|\.|\$\{)[\w-]{1,40}\1\s*,\s*[A-Za-z_$]/, severity: 'MEDIUM', cat: 'Network Sink', weight: 5 },
+        // Regex text like fetch(?:Tarball|url) or fetch(structure|header) is skipped; a call
+        // whose argument contains || (logical or) is still a call
+        { name: 'fetch()', regex: /(?<!function\s{0,4})(?:(?<![.$\w|])|(?<![.$\w|])(?:window|self|globalThis)\.)fetch\s*\((?!\?:|[^()|]{0,60}\|(?!\|))/, ignoreAt: /^(?:(?:window|self|globalThis)\.)?fetch\s*\(\s*(['"])(?!https?:|\/|\.|\$\{)[\w-]{1,40}\1\s*,\s*[A-Za-z_$]/, severity: 'MEDIUM', cat: 'Network Sink', weight: 5 },
         { name: 'XMLHttpRequest', regex: /new\s+XMLHttpRequest\s*\(/, severity: 'MEDIUM', cat: 'Network Sink', weight: 5 },
         { name: 'WebSocket', regex: /new\s+WebSocket\s*\(/, severity: 'HIGH', cat: 'Network Sink', weight: 8 },
         // Bare eval only: obj.eval(...) is a library's own method, not the global eval
-        { name: 'eval()', regex: /(?<![.\w$])eval\s*\(/, severity: 'CRITICAL', cat: 'Obfuscation / Dynamic Exec', weight: 20 },
+        // ...and not regex text in bundled grammars: eval(?:cmd)?, (ev|eval(x|y))
+        { name: 'eval()', regex: /(?<![.\w$|])eval\s*\((?!\?:|[^()|]{0,60}\|(?!\|))/, severity: 'CRITICAL', cat: 'Obfuscation / Dynamic Exec', weight: 20 },
         // ignoreAt: the bundler globalThis polyfill new Function("return this")() and Vue 3's
         // runtime template compiler new Function("Vue", code).
-        // ignoreNear: Lodash _.template's compiler and redux-devtools evalAction/evalMethod.
-        { name: 'new Function()', regex: /new\s+Function\s*\(/, ignoreAt: /^new\s+Function\s*\(\s*(['"])return this\1\s*\)|^new\s+Function\s*\(\s*(['"])Vue\2/, ignoreNear: /__p\s*\+=|__j\.call|\bevalAction\b|\bevalMethod\b/, severity: 'CRITICAL', cat: 'Obfuscation / Dynamic Exec', weight: 18 },
+        // Also new Function("") / new Function(), the probe that tests whether the CSP allows eval.
+        // ignoreNear: Lodash _.template's compiler, redux-devtools evalAction/evalMethod and the
+        // setImmediate polyfill (which wraps a string callback).
+        { name: 'new Function()', regex: /new\s+Function\s*\(/, ignoreAt: /^new\s+Function\s*\(\s*(['"])return this\1\s*\)|^new\s+Function\s*\(\s*(['"])Vue\2|^new\s+Function\s*\(\s*(?:(['"])\3)?\s*\)/, ignoreNear: /__p\s*\+=|__j\.call|\bevalAction\b|\bevalMethod\b|\bsetImmediate\b/, severity: 'CRITICAL', cat: 'Obfuscation / Dynamic Exec', weight: 18 },
         // On its own, decoding Base64 is routine (tokens, images); decoded literals are judged separately
         { name: 'atob() Base64 Decode', regex: /(?<![.\w$])atob\s*\(/, severity: 'LOW', cat: 'Obfuscation Indicator', weight: 3 },
         // Injecting the extension's own bundled file (src = runtime.getURL) is a lesser concern
@@ -1765,7 +1779,8 @@ async function sendPrompt(text) {
       const roleOf = (file) => roles.get(rel(file)) || null;
       const haveRoles = roles.size > 0;
       const PAGE_ROLES = new Set(['content script', 'web-accessible', 'injected into pages']);
-      const UI_NAME = /(^|\/)(popup|options?|settings|browser[-_]?action|sidepanel|side[-_]panel|newtab|devtools|offscreen|background|service[-_]?worker)[^/]*\.m?js$/i;
+      // As a file name (popup.js) or a folder (assets/popup/app.js, for lazily loaded chunks)
+      const UI_NAME = /(^|\/)(popup|options?|settings|browser[-_]?action|sidepanel|side[-_]panel|newtab|devtools|offscreen|background|service[-_]?worker)(\/|[^/]*\.m?js$)/i;
       // Only files we know run outside web pages get the softer treatment. Anything we
       // can't place (shared modules loaded some other way) is judged as page code.
       const inPageContext = (file) => {
