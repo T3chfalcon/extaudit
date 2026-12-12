@@ -16,7 +16,7 @@ ExtAudit runs in your browser. The files you check are never uploaded. It is one
 2. Read the report.
 3. Save it as PDF, Markdown or JSON, or copy a summary and share link.
 
-**Store links.** Firefox links download straight into the page, and the file is checked against the hash the store publishes. Chrome and Edge stores block this, so ExtAudit gives you a one-line command to save the file, then you drop it in.
+**Store links.** Firefox links download straight into the page, and the file is checked against the hash the store publishes. Chrome and Edge stores block this, so ExtAudit gives you a one-line command to save the file, then you drop it in the tool.
 
 ## What the report shows
 
