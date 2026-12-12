@@ -1552,6 +1552,8 @@ async function sendPrompt(text) {
 
     // Guess the purpose from the extension's own words, with permissions as tie-breakers
     function detectPurpose(name, description, perms) {
+      // Split joined-up names ("SuperCoupons", "FastVPN") so keywords match inside them
+      name = String(name || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
       let best = null;
       for (const [id, p] of Object.entries(PURPOSE_PROFILES)) {
         let s = 0;
