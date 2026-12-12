@@ -174,19 +174,12 @@
     .masthead-row { align-items: center; }
     .masthead-side { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-5); }
     .byline { font-size: var(--fs-small); color: var(--text-muted); }
-    .byline a, footer a { color: var(--text); font-weight: 700; display: inline-block; padding-block: 10px; }
+    .byline a { color: var(--text); font-weight: 700; display: inline-block; padding-block: 10px; }
+    /* Inline with padding: a bigger tap area without pushing the lines apart */
+    footer a { color: var(--text); font-weight: 700; padding-block: 10px; }
     .byline a:hover, footer a:hover { text-decoration-thickness: 2px; }
     .seg-small button { min-height: 36px; padding: var(--s-1) var(--s-3); }
     @media (pointer: coarse) { .seg-small button { min-height: 44px; } }
-    .places { display: flex; gap: var(--s-5); margin-top: var(--s-5); overflow-x: auto; scrollbar-width: none; }
-    .places a {
-      display: inline-flex; align-items: center; min-height: 44px; white-space: nowrap;
-      text-decoration: none; color: var(--text-muted);
-      box-shadow: inset 0 -2px 0 transparent;
-      transition: color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
-    }
-    .places a:hover { color: var(--text); }
-    .places a[aria-current="page"] { color: var(--text); font-weight: 700; box-shadow: inset 0 -3px 0 var(--text); }
 
     main { padding-block: var(--s-7) var(--s-9); }
     .module > * + * { margin-top: var(--s-7); }
@@ -254,12 +247,6 @@
     input[type="search"] { min-height: 44px; padding-block: var(--s-2); font-family: var(--font-ui); font-size: var(--fs-small); }
     textarea { resize: vertical; }
 
-    .check { display: grid; grid-template-columns: auto 1fr; gap: var(--s-1) var(--s-3); align-items: start; padding: var(--s-3) 0; cursor: pointer; }
-    .check input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--accent); cursor: pointer; }
-    .check strong { font-size: var(--fs-small); }
-    .check span { grid-column: 2; font-size: var(--fs-caption); color: var(--text-muted); }
-    fieldset { border: 0; margin: 0; padding: 0; }
-    legend { font-weight: 700; font-size: var(--fs-h3); padding: 0; margin-bottom: var(--s-2); }
 
     /* Drop zone: the dashed edge is the affordance, so it stays. */
     .drop {
@@ -290,7 +277,7 @@
 
     .store-context { font-size: var(--fs-small); max-width: 70ch; }
     .share-box { display: grid; gap: var(--s-1); margin-top: var(--s-2); }
-    .share-box input { min-height: 44px; padding: var(--s-2) var(--s-3); font-family: var(--font-mono); font-size: var(--fs-caption); color: var(--text); background: var(--bg); border: 1px solid var(--line-field); border-radius: var(--r-2); min-width: 0; }
+    .share-box textarea { padding: var(--s-2) var(--s-3); font-family: var(--font-ui); font-size: var(--fs-caption); line-height: 1.45; color: var(--text); background: var(--bg); border: 1px solid var(--line-field); border-radius: var(--r-2); min-width: 0; resize: vertical; overflow-wrap: anywhere; }
     .shared-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-3); background: var(--inset); }
     .shared-banner p { font-size: var(--fs-small); }
     .policy-form { display: grid; gap: var(--s-2); }
@@ -394,29 +381,7 @@
     .cap-files { font-family: var(--font-mono); font-size: var(--fs-caption); color: var(--text-muted); overflow-wrap: anywhere; }
     .empty { color: var(--text-muted); font-size: var(--fs-small); }
 
-    /* ---------------------------------------------------------------- monitor */
-    .tally.tally-live { grid-template-columns: repeat(3, auto); justify-content: start; column-gap: var(--s-6); }
-    .tally-live dd { font-size: clamp(2rem, 1.4rem + 2.5vw, var(--fs-display)); line-height: 1; letter-spacing: -0.03em; }
-    .probe-groups { display: grid; gap: var(--s-5); }
-    @media (min-width: 560px) { .probe-groups { grid-template-columns: repeat(3, auto); justify-content: start; column-gap: var(--s-7); } }
-    .probe-groups h3 { font-size: var(--fs-small); color: var(--text-muted); font-weight: 400; margin-bottom: var(--s-2); }
-    .probe-groups .row { align-items: stretch; }
-
-    .table-wrap { overflow-x: auto; max-height: 30rem; overflow-y: auto; border-radius: var(--r-2); }
-    table.log { width: 100%; border-collapse: collapse; font-size: var(--fs-small); }
-    table.log th { position: sticky; top: 0; background: var(--surface); text-align: left; font-weight: 700; font-size: var(--fs-caption); color: var(--text-muted); padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--line-field); white-space: nowrap; }
-    table.log td { padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--line); vertical-align: top; }
-    table.log td.mono { font-family: var(--font-mono); font-size: var(--fs-code); }
-    table.log td.detail { min-width: 16rem; max-width: 28rem; overflow-wrap: anywhere; }
-    table.log .nowrap { white-space: nowrap; }
-    /* Only the newest row animates: it shows where the new event went. */
-    table.log tbody tr.is-new { animation: row-in var(--t-reveal) var(--ease); }
-    @keyframes row-in { from { opacity: 0; transform: translateY(-6px); } }
-
-    /* ---------------------------------------------------------------- builder */
-    .steps { margin: 0; padding-left: 1.4em; display: grid; gap: var(--s-3); }
-    .steps li { padding-left: var(--s-1); }
-    .steps li::marker { font-weight: 700; }
+    /* ---------------------------------------------------------------- code view */
     .code-view { margin: 0; padding: var(--s-4); background: var(--inset); border-radius: var(--r-2); overflow: auto; max-height: 38rem; font-size: var(--fs-code); line-height: 1.6; tab-size: 2; }
 
     /* ---------------------------------------------------------------- footer & toasts */
@@ -459,7 +424,7 @@
       }
       body { background: #fff; font-size: 10.5pt; line-height: 1.45; }
       * { -webkit-print-color-adjust: exact; print-color-adjust: exact; animation: none !important; transition: none !important; }
-      .masthead, footer, #toast-container, #module-monitor, #module-generator,
+      .masthead, footer, #toast-container,
       #module-auditor > .intro, #module-auditor > .panel, .export, .ctx-toggle:not([open]),
       .ctx-toggle summary, .gauge { display: none !important; }
       main { padding: 0; }
@@ -512,13 +477,6 @@
         </div>
       </div>
     </div>
-    <nav aria-label="Tools">
-      <div class="places">
-        <a href="#audit" id="nav-auditor" aria-current="page">Static audit</a>
-        <a href="#monitor" id="nav-monitor">Live monitor</a>
-        <a href="#builder" id="nav-generator">Monitor builder</a>
-      </div>
-    </nav>
   </header>
 
   <main class="wrap">
@@ -616,13 +574,14 @@
             </div>
             <div class="export">
               <span class="caption">Save this report</span>
-              <button type="button" class="btn" onclick="copyShareLink()">Copy share link</button>
+              <button type="button" class="btn" onclick="copyShare('summary')">Copy summary for a post</button>
+              <button type="button" class="btn" onclick="copyShare('link')">Copy share link</button>
               <button type="button" class="btn" onclick="printAuditReport()">Save as PDF</button>
               <button type="button" class="btn" onclick="exportAuditReport('md')">Download Markdown</button>
               <button type="button" class="btn" onclick="exportAuditReport('json')">Download JSON</button>
               <div id="share-box" class="share-box" hidden>
-                <label for="share-link" class="caption">Share link</label>
-                <input id="share-link" type="text" readonly />
+                <label for="share-link" class="caption">Copied text</label>
+                <textarea id="share-link" rows="4" readonly></textarea>
                 <p id="share-note" class="caption"></p>
               </div>
             </div>
@@ -674,132 +633,12 @@
       </div>
     </section>
 
-    <!-- ============================================================ LIVE MONITOR -->
-    <section id="module-monitor" class="module" aria-labelledby="h-monitor" hidden>
-      <div class="intro">
-        <h1 id="h-monitor">Watch a script <mark class="redact">read your device</mark> as it happens.</h1>
-        <p>This page has wrapped the browser APIs that trackers use: canvas, WebGL, audio, navigator properties, storage, cookies, <code>fetch</code>, XHR and <code>sendBeacon</code>. Run a probe or your own snippet and every call lands in the log below. Requests to <code>.invalid</code> hosts are answered locally and never leave your machine.</p>
-      </div>
-
-      <div class="split split-7-5">
-        <div class="panel">
-          <div class="section-head">
-            <h2>Run a probe</h2>
-            <button type="button" class="btn btn-primary" onclick="runProbe('burst')">Run every probe</button>
-          </div>
-          <div class="probe-groups">
-            <div>
-              <h3>Fingerprinting</h3>
-              <div class="row">
-                <button type="button" class="btn" onclick="runProbe('canvas')">Canvas</button>
-                <button type="button" class="btn" onclick="runProbe('webgl')">WebGL and hardware</button>
-                <button type="button" class="btn" onclick="runProbe('audio')">Audio</button>
-              </div>
-            </div>
-            <div>
-              <h3>Network</h3>
-              <div class="row"><button type="button" class="btn" onclick="runProbe('beacon')">Beacon and fetch</button></div>
-            </div>
-            <div>
-              <h3>Storage</h3>
-              <div class="row"><button type="button" class="btn" onclick="runProbe('storage')">Cookie and storage</button></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="panel">
-          <div class="field">
-            <label for="sandbox-js-input">Run your own snippet</label>
-            <p class="hint">Runs in this page with the hooks active. It is not isolated: only run code you trust.</p>
-            <textarea id="sandbox-js-input" rows="5" spellcheck="false" autocomplete="off">const ua = navigator.userAgent;
-localStorage.setItem('tracker_uid', 'usr_' + Date.now());
-navigator.sendBeacon('https://telemetry.example.invalid/collect', JSON.stringify({ ua }));</textarea>
-          </div>
-          <div class="row"><button type="button" class="btn" onclick="executeCustomSandboxJS()">Run snippet</button></div>
-        </div>
-      </div>
-
-      <section class="panel" aria-labelledby="h-log">
-        <div class="section-head">
-          <h2 id="h-log">Captured calls</h2>
-          <dl class="tally tally-live" style="margin: 0">
-            <div><dt>fingerprinting reads</dt><dd id="cnt-fingerprint">0</dd></div>
-            <div><dt>storage writes</dt><dd id="cnt-storage">0</dd></div>
-            <div><dt>outbound requests</dt><dd id="cnt-network">0</dd></div>
-          </dl>
-        </div>
-        <div class="row row-between">
-          <div class="seg" role="group" aria-label="Show category">
-            <button type="button" id="filter-ALL" aria-pressed="true" onclick="setMonitorFilter('ALL')">All</button>
-            <button type="button" id="filter-Fingerprint" aria-pressed="false" onclick="setMonitorFilter('Fingerprint')">Fingerprinting</button>
-            <button type="button" id="filter-Network" aria-pressed="false" onclick="setMonitorFilter('Network')">Network</button>
-            <button type="button" id="filter-Storage" aria-pressed="false" onclick="setMonitorFilter('Storage')">Storage</button>
-          </div>
-          <div class="row">
-            <label for="monitor-search" class="visually-hidden">Search the log</label>
-            <input type="search" id="monitor-search" oninput="renderTelemetryStream()" placeholder="api or payload" autocomplete="off" style="width: 14rem" />
-            <button type="button" class="btn" onclick="exportTelemetryLog()">Export JSON</button>
-            <button type="button" class="btn btn-quiet btn-danger-quiet" onclick="clearTelemetryLog()">Clear log</button>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table class="log">
-            <thead>
-              <tr><th scope="col">Time</th><th scope="col">Category</th><th scope="col">API</th><th scope="col">Detail</th><th scope="col">Risk</th><th scope="col">Triggered by</th></tr>
-            </thead>
-            <tbody id="telemetry-tbody"></tbody>
-          </table>
-        </div>
-      </section>
-    </section>
-
-    <!-- ============================================================ BUILDER -->
-    <section id="module-generator" class="module" aria-labelledby="h-builder" hidden>
-      <div class="intro">
-        <h1 id="h-builder">Take the monitor to any site, and keep what it sees <mark class="redact">on your machine</mark>.</h1>
-        <p>Builds a Manifest V3 extension for Chrome, Edge, Brave or Firefox 128+. It logs the calls you choose on every tab and shows them in its popup. It has no network access and only the <code>storage</code> permission.</p>
-      </div>
-
-      <div class="split split-4-8">
-        <div class="stack">
-          <div class="panel">
-            <fieldset>
-              <legend>What to monitor</legend>
-              <label class="check"><input type="checkbox" id="gen-canvas" checked onchange="regenerateExtension()" /><strong>Canvas and WebGL</strong><span><code>toDataURL</code>, <code>getImageData</code>, <code>getParameter</code></span></label>
-              <label class="check"><input type="checkbox" id="gen-audio" checked onchange="regenerateExtension()" /><strong>Audio fingerprinting</strong><span><code>OfflineAudioContext</code> renders</span></label>
-              <label class="check"><input type="checkbox" id="gen-navigator" checked onchange="regenerateExtension()" /><strong>Hardware reads</strong><span><code>hardwareConcurrency</code>, <code>deviceMemory</code>, languages, platform</span></label>
-              <label class="check"><input type="checkbox" id="gen-network" checked onchange="regenerateExtension()" /><strong>Outbound requests</strong><span><code>fetch</code>, <code>XMLHttpRequest</code>, <code>sendBeacon</code></span></label>
-              <label class="check"><input type="checkbox" id="gen-storage" checked onchange="regenerateExtension()" /><strong>Storage and cookies</strong><span><code>localStorage</code>, <code>sessionStorage</code>, <code>document.cookie</code> writes</span></label>
-            </fieldset>
-            <button type="button" id="btn-download-ext" class="btn btn-primary" style="width: 100%" onclick="downloadGeneratedExtension()">Download the extension (.zip)</button>
-          </div>
-
-          <div class="panel">
-            <h2 style="font-size: var(--fs-h3)">Install it</h2>
-            <ol class="steps">
-              <li>Unzip <code>extaudit-monitor-mv3.zip</code> into a folder you’ll keep.</li>
-              <li>Open <code>chrome://extensions</code> and switch on Developer mode, top right.</li>
-              <li>Choose Load unpacked and select the folder. Pin the icon to see each tab’s log.</li>
-            </ol>
-          </div>
-        </div>
-
-        <section class="panel" aria-labelledby="h-files">
-          <div class="section-head">
-            <h2 id="h-files">Files in the package</h2>
-            <button type="button" class="btn" onclick="copyActiveGenFile()">Copy this file</button>
-          </div>
-          <div class="seg mono" id="gen-file-tabs" role="tablist" aria-label="Generated files"></div>
-          <pre id="gen-code-viewer" class="code-view" role="tabpanel" tabindex="0"></pre>
-        </section>
-      </div>
-    </section>
   </main>
 
   <footer class="wrap">
-    <p>ExtAudit runs entirely in your browser. Its one network request loads JSZip 3.10.1 from cdnjs, checked against a Subresource Integrity hash. If you audit from a Firefox store link, it also fetches that add-on’s listing, privacy policy and file from addons.mozilla.org, and nothing else. Share links keep the report in the part of the address browsers never send to a server.</p>
+    <p>ExtAudit runs entirely in your browser. Its one network request loads JSZip 3.10.1 from cdnjs, checked against a Subresource Integrity hash. If you audit from a Firefox store link, it also fetches that add-on’s listing, privacy policy and file from addons.mozilla.org, and nothing else. Share links keep a short summary inside the link, in the part browsers never send to a server.</p>
     <p>Static analysis reads patterns, not intent. A clean report means none of these patterns were found, not that the extension is safe.</p>
-    <p>Designed and built by <a href="https://x.com/T3chFalcon" rel="me noopener" target="_blank">@T3chFalcon</a>. More work at <a href="https://tomiwa-falade.com" rel="me noopener" target="_blank">tomiwa-falade.com</a>.</p>
+    <p>Designed and built by <a href="https://x.com/T3chFalcon" rel="me noopener" target="_blank">@T3chFalcon</a>. More work at <a href="https://tomiwa-falade.com" rel="me noopener" target="_blank">tomiwa-falade.com</a>. Source code on <a href="https://github.com/T3chfalcon/extaudit" rel="noopener" target="_blank">GitHub</a>.</p>
   </footer>
 
   <script>
@@ -845,46 +684,15 @@ navigator.sendBeacon('https://telemetry.example.invalid/collect', JSON.stringify
         .replace(/'/g, '&#39;');
     }
 
-    /**
-     * Switch active top-level module
-     */
-    // Archived tools: their code stays in this file but they are hidden, unreachable by
-    // URL and never started. Remove a name from this set to bring that tool back.
-    const ARCHIVED_MODULES = new Set(['monitor', 'generator']);
-    const isArchived = (mod) => ARCHIVED_MODULES.has(mod);
+    // ExtAudit is a single page. The hash only matters for shared reports (#r=...).
+    const ROUTES = { '#audit': { mod: 'auditor', title: 'ExtAudit: audit a browser extension' } };
 
-    // Each tool is a place with its own URL hash, so Back/Forward and bookmarks work.
-    const ROUTES = {
-      '#audit': { mod: 'auditor', title: 'ExtAudit: static audit' },
-      '#monitor': { mod: 'monitor', title: 'ExtAudit: live monitor' },
-      '#builder': { mod: 'generator', title: 'ExtAudit: monitor builder' }
-    };
-
-    function switchModule(mod) {
-      ['auditor', 'monitor', 'generator'].forEach(m => {
-        document.getElementById(`module-${m}`).hidden = m !== mod;
-        const link = document.getElementById(`nav-${m}`);
-        if (m === mod) link.setAttribute('aria-current', 'page');
-        else link.removeAttribute('aria-current');
-      });
-      const route = Object.values(ROUTES).find(r => r.mod === mod);
-      if (route) document.title = route.title;
+    function switchModule() {
+      document.getElementById('module-auditor').hidden = false;
+      document.title = ROUTES['#audit'].title;
     }
 
-    function applyRoute() {
-      let route = ROUTES[location.hash] || ROUTES['#audit'];
-      if (isArchived(route.mod)) route = ROUTES['#audit']; // old #monitor/#builder links land on the audit
-      switchModule(route.mod);
-    }
-
-    // Hide archived tools from the nav; with one tool left, the nav itself has nothing to offer
-    (function hideArchivedNav() {
-      ['monitor', 'generator'].forEach(m => {
-        if (isArchived(m)) document.getElementById(`nav-${m}`).hidden = true;
-      });
-      const visible = [...document.querySelectorAll('.places a')].filter(a => !a.hidden);
-      if (visible.length < 2) document.querySelector('nav[aria-label="Tools"]').hidden = true;
-    })();
+    function applyRoute() { switchModule('auditor'); }
     window.addEventListener('hashchange', () => {
       if (location.hash.startsWith('#r=')) { loadSharedFromHash(); return; }
       applyRoute(); window.scrollTo(0, 0);
@@ -1009,11 +817,57 @@ navigator.sendBeacon('https://telemetry.example.invalid/collect', JSON.stringify
       'developer.mozilla.org', 'mdn.io', 'tc39.es', 'whatwg.org', 'ecma-international.org',
       'nodejs.org', 'npmjs.com', 'npms.io', 'lodash.com', 'jquery.com', 'getbootstrap.com',
       'meyerweb.com', 'opensource.org', 'creativecommons.org', 'apache.org', 'mozilla.org',
-      'fontawesome.com', 'feross.org', 'webpack.js.org', 'vitejs.dev', 'babeljs.io', 'tailwindcss.com'
+      'fontawesome.com', 'feross.org', 'webpack.js.org', 'vitejs.dev', 'babeljs.io', 'tailwindcss.com',
+      // issue trackers, standards and references cited in code
+      'chromium.org', 'crbug.com', 'searchfox.org', 'wikipedia.org', 'ietf.org', 'rfc-editor.org', 'unicode.org',
+      'jsperf.com', 'php.net', 'python.org', 'webkit.org', 'caniuse.com'
     ];
     // Exact hosts only: github.com pages are references, but api.github.com and
     // raw.githubusercontent.com can carry real data and stay as endpoints.
-    const LIBRARY_REF_EXACT = new Set(['github.com', 'gitlab.com', 'bitbucket.org', 'stackoverflow.com', 'tinyurl.com', 'goo.gl', 'bit.ly']);
+    const LIBRARY_REF_EXACT = new Set(['github.com', 'gitlab.com', 'bitbucket.org', 'stackoverflow.com', 'tinyurl.com', 'goo.gl', 'bit.ly',
+      'gist.github.com', 'w3c.github.io', 'developer.chrome.com', 'developers.google.com', 'groups.google.com', 'code.google.com', 'issues.chromium.org']);
+
+    // Hosts that can't be real servers: reserved test TLDs and local addresses
+    function isReservedHost(host) {
+      return /(^|\.)(invalid|test|example|localhost|local)$/.test(host) || /^example\.(com|org|net)$/.test(host)
+        || /^(127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\])$/.test(host);
+    }
+
+    // Forum and issue-tracker threads cited in code (reddit.com/r/x/comments/...)
+    function isDiscussionLink(u) {
+      return /(^|\.)reddit\.com$/.test(u.hostname) && /^\/r\/[^/]+\/comments\//.test(u.pathname);
+    }
+
+    // Where /* ... */ comments sit in one line, carrying the open/closed state across lines
+    function blockCommentRanges(line, inBlock) {
+      const ranges = [];
+      let start = inBlock ? 0 : -1;
+      let quote = null;
+      for (let i = 0; i < line.length; i++) {
+        const c = line[i];
+        if (start >= 0) {
+          if (c === '*' && line[i + 1] === '/') { ranges.push([start, i + 2]); start = -1; i++; }
+          continue;
+        }
+        if (quote) { if (c === '\\') i++; else if (c === quote) quote = null; continue; }
+        if (c === '"' || c === "'" || c === '`') { quote = c; continue; }
+        if (c === '/' && line[i + 1] === '*') { start = i; i++; continue; }
+        if (c === '/' && line[i + 1] === '/') break; // rest is a line comment, handled elsewhere
+      }
+      if (start >= 0) ranges.push([start, line.length]);
+      return { ranges, inBlock: start >= 0 };
+    }
+
+    // Is the text before a URL an open // line comment? (// outside of quotes, not part of a URL)
+    function afterLineComment(before) {
+      for (let i = before.length - 2; i >= 0; i--) {
+        if (before[i] === '/' && before[i + 1] === '/' && before[i - 1] !== ':' && before[i - 1] !== '\\') {
+          const quotes = (before.slice(0, i).match(/["'`]/g) || []).length;
+          if (quotes % 2 === 0) return true;
+        }
+      }
+      return false;
+    }
 
     function isLibraryReference(hostname) {
       if (LIBRARY_REF_EXACT.has(hostname)) return true;
@@ -1722,6 +1576,7 @@ async function sendPrompt(text) {
         why: 'A password manager reads login forms and password fields on every site to fill them, and syncs its vault to its own servers.',
         perms: ['activeTab', 'scripting', 'tabs', 'storage', 'unlimitedStorage', 'clipboardWrite', 'clipboardRead', 'contextMenus', 'idle', 'alarms', 'notifications', 'nativeMessaging', 'privacy', 'webRequest', 'webRequestBlocking', 'webRequestAuthProvider', 'webNavigation', 'offscreen', 'identity', 'downloads', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'file:///*', ...BROAD_HOSTS],
         indicators: ['Password field access', 'Form submit interception', 'Keystroke listener', 'Clipboard read', 'Injects scripts into tabs', 'tabs.query', 'Navigation listener', 'Traffic listener (webRequest)', ...NETWORK],
+        surface: ['all-frames', 'document-start', 'war'],
         caps: {
           input: { uses: 'Reads password fields and forms to fill and save logins.', check: 'The vault syncs only to its own domain and is encrypted before it leaves the browser.' },
           harvest: { uses: 'Watches tabs and injects autofill scripts into login pages.', check: 'Page content beyond the login fields is not sent anywhere.' },
@@ -1734,7 +1589,9 @@ async function sendPrompt(text) {
         permHints: ['privacy', 'contextualIdentities'],
         why: 'A tracker blocker inspects every request to stop trackers, adjusts privacy settings and cookies, and may run small scripts in pages to break tracking.',
         perms: ['webRequest', 'webRequestBlocking', 'declarativeNetRequest', 'declarativeNetRequestFeedback', 'declarativeNetRequestWithHostAccess', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'privacy', 'cookies', 'contentSettings', 'browsingData', 'alarms', 'contextMenus', 'idle', ...BROAD_HOSTS],
-        indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Remote-updated network rules', 'tabs.query', 'cookies.getAll', 'cookies.get', 'Clears browsing data', ...NETWORK],
+        indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Remote-updated network rules', 'tabs.query', 'cookies.getAll', 'cookies.get', 'Clears browsing data', 'document.cookie read', 'Fingerprinting API', ...NETWORK],
+        surface: ['war', 'all-frames', 'document-start', 'persistent'],
+        trackersExpected: true,
         caps: {
           activity: { uses: 'Inspects requests to spot and block trackers.', check: 'It sends no record of the pages you visit; outbound calls are tracker-list updates.' },
           harvest: { uses: 'Runs scripts in pages to block tracking techniques.', check: 'Page content is not sent out.' },
@@ -1749,6 +1606,8 @@ async function sendPrompt(text) {
         why: 'A security tool checks the sites you visit and the requests they make against threat lists, and may block scripts before they run.',
         perms: ['webRequest', 'webRequestBlocking', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'contentSettings', 'nativeMessaging', 'notifications', 'contextMenus', 'alarms', 'cookies', ...BROAD_HOSTS],
         indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Remote-updated network rules', 'tabs.query', ...NETWORK],
+        surface: ['all-frames', 'document-start', 'war', 'persistent'],
+        trackersExpected: true,
         caps: {
           activity: { uses: 'Checks the sites you visit against a threat list.', check: 'Whether full URLs go to its servers. Many safe-browsing tools send them; the privacy policy should say so.' },
           harvest: { uses: 'Runs scripts in pages to block threats or scripts.', check: 'Page content is not sent out.' },
@@ -1761,7 +1620,9 @@ async function sendPrompt(text) {
         permHints: ['declarativeNetRequest', 'webRequestBlocking'],
         why: 'An ad blocker sees every request to decide what to block, runs small scripts in pages to hide elements, and downloads filter lists.',
         perms: ['declarativeNetRequest', 'declarativeNetRequestFeedback', 'declarativeNetRequestWithHostAccess', 'webRequest', 'webRequestBlocking', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'contextMenus', 'alarms', 'privacy', 'cookies', 'file:///*', ...BROAD_HOSTS],
-        indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Remote-updated network rules', 'tabs.query', ...NETWORK],
+        indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Remote-updated network rules', 'tabs.query', 'document.cookie read', 'Keystroke listener', ...NETWORK],
+        surface: ['war', 'all-frames', 'document-start', 'persistent'],
+        trackersExpected: true,
         caps: {
           activity: { uses: 'Inspects requests to decide what to block.', check: 'Outbound calls are filter-list downloads, not the URLs you visit.' },
           harvest: { uses: 'Runs scripts in pages to hide ads and repair layouts.', check: 'Page content is not sent out.' },
@@ -1775,6 +1636,7 @@ async function sendPrompt(text) {
         why: 'A cookie tool reads and deletes cookies or browsing data, or runs scripts on pages to answer or hide consent banners.',
         perms: ['cookies', 'browsingData', 'tabs', 'activeTab', 'storage', 'scripting', 'webNavigation', 'webRequest', 'webRequestBlocking', 'contextMenus', 'alarms', 'notifications', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', ...BROAD_HOSTS],
         indicators: ['cookies.getAll', 'cookies.get', 'document.cookie read', 'Clears browsing data', 'Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
+        surface: ['all-frames', 'document-start', 'war'],
         caps: {
           session: { uses: 'Reads cookies to delete them or record your consent choices.', check: 'Cookie values are never sent anywhere.' },
           harvest: { uses: 'Runs scripts on pages to answer or hide consent banners.', check: 'Page content is not sent out.' }
@@ -1787,6 +1649,7 @@ async function sendPrompt(text) {
         why: 'A spoofer changes what websites learn about your browser, by rewriting request headers and overriding browser APIs inside pages.',
         perms: ['declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'webRequest', 'webRequestBlocking', 'privacy', 'scripting', 'storage', 'tabs', 'contextMenus', ...BROAD_HOSTS],
         indicators: ['Traffic listener (webRequest)', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Fingerprinting API', ...NETWORK],
+        surface: ['all-frames', 'document-start', 'war'],
         caps: {
           harvest: { uses: 'Runs code in pages to override fingerprinting APIs.', check: 'Page content is not sent out.' },
           activity: { uses: 'Rewrites headers on outgoing requests.', check: 'It sends no record of the pages you visit.' }
@@ -1799,6 +1662,7 @@ async function sendPrompt(text) {
         why: 'A developer tool inspects pages, requests, cookies or app state on any site, and a userscript manager runs scripts you install. Both need broad access by design.',
         perms: ['debugger', 'userScripts', 'scripting', 'tabs', 'storage', 'unlimitedStorage', 'cookies', 'webRequest', 'webRequestBlocking', 'declarativeNetRequest', 'declarativeNetRequestFeedback', 'declarativeNetRequestWithHostAccess', 'webNavigation', 'browsingData', 'downloads', 'clipboardWrite', 'contextMenus', 'notifications', 'management', ...BROAD_HOSTS],
         indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'Traffic listener (webRequest)', 'Navigation listener', 'tabs.query', 'cookies.getAll', 'cookies.get', 'document.cookie read', 'eval()', 'new Function()', 'Remote script import', ...NETWORK],
+        surface: ['all-frames', 'document-start', 'war', 'persistent'],
         caps: {
           harvest: { uses: 'Inspects pages and runs code in them for debugging.', check: 'Page data stays in your browser.' },
           activity: { uses: 'Watches requests so you can inspect them.', check: 'Captured requests are not sent anywhere.' },
@@ -1813,6 +1677,7 @@ async function sendPrompt(text) {
         why: 'A crypto wallet injects a provider into web pages so sites can ask it to sign transactions, and talks to blockchain services.',
         perms: ['storage', 'unlimitedStorage', 'tabs', 'activeTab', 'scripting', 'notifications', 'alarms', 'clipboardWrite', 'clipboardRead', 'offscreen', 'sidePanel', 'identity', 'webRequest', 'webRequestBlocking', 'cookies', 'file:///*', ...BROAD_HOSTS],
         indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', 'Clipboard read', ...NETWORK],
+        surface: ['all-frames', 'document-start', 'war'],
         caps: {
           harvest: { uses: 'Injects a wallet provider into pages so sites can request signatures.', check: 'Keys and seed phrases never leave the extension, and it asks before every signature.' },
           activity: { uses: 'Knows which site you are on to show whether it is connected.', check: 'It doesn’t report the sites you visit to its servers.' }
@@ -1837,6 +1702,7 @@ async function sendPrompt(text) {
         why: 'A media downloader watches requests to find video streams, runs code in video pages, and may send a site its own cookies to fetch media you are signed in for.',
         perms: ['downloads', 'webRequest', 'webRequestBlocking', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'offscreen', 'contextMenus', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'nativeMessaging', 'cookies', ...BROAD_HOSTS],
         indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', 'Targets other platforms', 'document.cookie read', ...NETWORK],
+        surface: ['all-frames', 'war'],
         caps: {
           activity: { uses: 'Watches requests to find media streams.', check: 'Visited URLs are not reported to its own servers.' },
           harvest: { uses: 'Runs code in video pages to locate the media.', check: 'Page content is not sent to its own servers.' },
@@ -1851,6 +1717,7 @@ async function sendPrompt(text) {
         why: 'A site enhancer runs code on the website it improves, reads that site’s pages, and may load data from the site or from its own service.',
         perms: ['scripting', 'storage', 'tabs', 'activeTab', 'webNavigation', 'webRequest', 'contextMenus', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'notifications', 'alarms'],
         indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', 'Navigation listener', 'Targets other platforms', 'document.cookie read', ...NETWORK],
+        surface: ['document-start', 'war'],
         caps: {
           harvest: { uses: 'Runs code on the site it enhances to change how it works.', check: 'It runs only on that site, and page content is not sent elsewhere.' },
           scrape: { uses: 'Builds links and API calls for the site it enhances.', check: 'Requests go to that site or the tool’s own service, not third parties.' },
@@ -1865,6 +1732,7 @@ async function sendPrompt(text) {
         why: 'A translator reads the text you select, or the whole page, and sends it to a translation service.',
         perms: ['scripting', 'storage', 'tabs', 'activeTab', 'contextMenus', 'tts', 'webRequest', 'webRequestBlocking', 'offscreen', ...BROAD_HOSTS],
         indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
+        surface: ['all-frames', 'war'],
         caps: {
           harvest: { uses: 'Reads page or selected text and sends it to a translation service.', check: 'Only text you choose to translate is sent, and only when you ask.' }
         }
@@ -1876,6 +1744,7 @@ async function sendPrompt(text) {
         why: 'A writing assistant reads what you type in text fields and sends it to its servers to check grammar and style.',
         perms: ['scripting', 'tabs', 'storage', 'contextMenus', 'alarms', 'cookies', 'identity', ...BROAD_HOSTS],
         indicators: ['Keystroke listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
+        surface: ['all-frames', 'war'],
         caps: {
           input: { uses: 'Reads typed text to check it.', check: 'It skips password, card-number and other sensitive fields.' }
         }
@@ -1909,6 +1778,7 @@ async function sendPrompt(text) {
         why: 'A styling tool changes how pages look, which means running code or CSS in every page you open.',
         perms: ['scripting', 'storage', 'tabs', 'activeTab', 'contextMenus', 'alarms', ...BROAD_HOSTS],
         indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
+        surface: ['all-frames', 'document-start', 'war'],
         caps: {
           harvest: { uses: 'Runs code in each page to restyle it.', check: 'Page content is not sent out.' }
         }
@@ -2001,16 +1871,17 @@ async function sendPrompt(text) {
 
     // Guess the purpose from the extension's own words, with permissions as tie-breakers
     function detectPurpose(name, description, perms) {
-      // Split joined-up names ("SuperCoupons", "FastVPN") so keywords match inside them
-      name = String(name || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
+      // Also try joined-up names split apart ("SuperCoupons", "FastVPN"), but keep the
+      // original too: a name like "xBlock" must still match words ending in "block"
+      const rawName = String(name || '');
+      const splitName = rawName.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
       // Words from the extension itself decide; permissions only break ties, because
       // the same permission (nativeMessaging, webRequestBlocking) serves many purposes.
       // On equal scores the earlier, more specific profile wins.
       let best = null;
       for (const [id, p] of Object.entries(PURPOSE_PROFILES)) {
-        const n = String(name || '').match(new RegExp(p.keywords.source, 'gi'));
-        const d = String(description || '').match(new RegExp(p.keywords.source, 'gi'));
-        const words = (n ? n.length : 0) * 3 + (d ? Math.min(d.length, 3) : 0);
+        const count = (s) => (String(s || '').match(new RegExp(p.keywords.source, 'gi')) || []).length;
+        const words = Math.max(count(rawName), count(splitName)) * 3 + Math.min(count(description), 3);
         if (!words) continue;
         const s = words * 2 + p.permHints.filter(h => perms.has(h)).length;
         if (!best || s > best.s) best = { id, s };
@@ -2113,23 +1984,24 @@ async function sendPrompt(text) {
         });
 
         // Attack Surface: web_accessible_resources
+        // id lets a purpose profile mark an item as expected (an ad blocker injects into
+        // every frame by design); expected items count for a fifth of their weight
+        const flag = (severity, title, detail, weight, id = null) => {
+          const expected = !!(id && profile && profile.surface && profile.surface.includes(id));
+          surfaceFindings.push({ severity, title, detail, id, expected });
+          score += expected ? Math.round(weight * EXPECTED_WEIGHT) : weight;
+        };
+
         if (manifest.web_accessible_resources && manifest.web_accessible_resources.length > 0) {
-          surfaceFindings.push({
-            severity: 'MEDIUM',
-            title: 'Web Accessible Resources Exposed',
-            detail: 'Exposes internal extension assets to web pages, enabling websites to fingerprint and enumerate this installed extension.'
-          });
-          score += 8;
+          flag('MEDIUM', 'Web pages can load some of its files',
+            'Files listed as web-accessible can be loaded by any site it allows. That also lets those sites detect that the extension is installed.', 6, 'war');
         }
 
         // Attack Surface: externally_connectable
         if (manifest.externally_connectable) {
-          surfaceFindings.push({
-            severity: 'HIGH',
-            title: 'Externally Connectable Messaging Surface',
-            detail: `External websites/extensions can send messages directly to this extension: ${JSON.stringify(manifest.externally_connectable.matches || manifest.externally_connectable.ids || 'configured')}`
-          });
-          score += 12;
+          const who = manifest.externally_connectable.matches || manifest.externally_connectable.ids || ['configured'];
+          flag('HIGH', 'Other websites or extensions can message it',
+            `These can send it messages directly: ${who.join(', ')}.`, 12, 'external');
         }
 
         // Attack Surface: Weak CSP
@@ -2144,33 +2016,26 @@ async function sendPrompt(text) {
           || cspRaw.match(/(?:^|;)\s*default-src\s+([^;]+)/i)?.[1]
           || '';
         if (/(?:^|[\s'])unsafe-(?:eval|inline)\b|https?:\/\//i.test(scriptDirective)) {
-          surfaceFindings.push({
-            severity: 'CRITICAL',
-            title: 'Weak Content Security Policy (CSP)',
-            detail: `The script policy permits unsafe execution or remote scripts: "${scriptDirective.trim()}" (full policy: "${cspRaw}")`
-          });
-          score += 20;
+          flag('CRITICAL', 'Weak content security policy',
+            `Its script policy allows unsafe code or scripts from other servers: "${scriptDirective.trim()}". Full policy: "${cspRaw}".`, 20, 'csp');
         }
 
-        // Attack Surface: MV2 persistent background
-        if (manifest.manifest_version === 2 && manifest.background && manifest.background.persistent !== false) {
-          surfaceFindings.push({
-            severity: 'MEDIUM',
-            title: 'Persistent Background Page (MV2)',
-            detail: 'Runs continuously in the background, increasing memory footprint and continuous telemetry collection capability.'
-          });
-          score += 6;
+        // MV2 background page that never unloads
+        if (manifest.manifest_version === 2 && manifest.background && (manifest.background.page || manifest.background.scripts) && manifest.background.persistent !== false) {
+          flag('LOW', 'Background page always running',
+            'Its background page stays loaded the whole time the browser is open, instead of starting only when needed.', 2, 'persistent');
         }
 
-        const flag = (severity, title, detail, weight) => {
-          surfaceFindings.push({ severity, title, detail });
-          score += weight;
-        };
-
-        // Manifest V2 is retired in Chrome; still-shipping MV2 code has had less scrutiny.
+        // Manifest V2: Chrome has retired it, Firefox still supports it
         if (manifest.manifest_version === 2) {
-          flag('MEDIUM', 'Uses retired Manifest V2',
-            'Chrome no longer runs MV2 extensions. MV2 allows remotely hosted code and blocking webRequest, which MV3 removed for privacy reasons.', 5);
+          const forFirefox = /\.xpi$/i.test(packageName) || !!(manifest.browser_specific_settings && manifest.browser_specific_settings.gecko) || !!(manifest.applications && manifest.applications.gecko);
+          if (forFirefox) {
+            flag('LOW', 'Uses Manifest V2',
+              'Firefox still supports Manifest V2. Chrome has retired it. MV2 allows things MV3 removed, such as blocking requests with webRequest and loading code from servers.', 1, 'mv2');
+          } else {
+            flag('MEDIUM', 'Uses retired Manifest V2',
+              'Chrome no longer runs Manifest V2 extensions. MV2 allows things MV3 removed, such as blocking requests with webRequest and loading code from servers.', 5, 'mv2');
+          }
         }
 
         // externally_connectable open to every site
@@ -2188,12 +2053,12 @@ async function sendPrompt(text) {
             'A content script with world: "MAIN" shares globals with the page. It can read page variables, tokens and framework state, and the page can tamper with it.', 10);
         }
         if (broadCs.some(c => c.all_frames)) {
-          flag('MEDIUM', 'Injects into every frame on every site',
-            'all_frames: true reaches embedded iframes too: payment widgets, sign-in frames, chat widgets and ads.', 5);
+          flag('MEDIUM', 'Runs in every frame on every site',
+            'With all_frames, its content script also runs inside embedded frames such as payment widgets, sign-in boxes, chat widgets and ads.', 5, 'all-frames');
         }
         if (broadCs.some(c => c.run_at === 'document_start')) {
           flag('LOW', 'Runs before pages load',
-            'run_at: document_start lets it wrap or replace browser APIs before the site’s own code runs. Common in privacy tools, also in trackers.', 2);
+            'With document_start, its code runs before the site’s own code, so it can change browser APIs first. Privacy tools and trackers both do this.', 2, 'document-start');
         }
 
         // Incognito
@@ -2283,7 +2148,7 @@ async function sendPrompt(text) {
         { name: 'Camera or microphone', regex: /getUserMedia\s*\(/, severity: 'HIGH', cat: 'Surveillance', weight: 12 },
         // Calls only: a bare "OfflineAudioContext" string in a globals list is not a fingerprint.
         // rrweb's canvas capture (rr_dataURL) is reported as session replay instead.
-        { name: 'Fingerprinting API', regex: /\.toDataURL\s*\(|\.getImageData\s*\(|\b(?:new\s+)?(?:webkit)?OfflineAudioContext\s*\(|\bgetParameter\s*\(\s*[\w$]{0,40}\.?(?:UNMASKED_|RENDERER|VENDOR)|getBattery\s*\(|\benumerateDevices\s*\(/, ignoreNear: /rr_dataURL|rrweb/, severity: 'MEDIUM', cat: 'Fingerprinting', weight: 8 },
+        { name: 'Fingerprinting API', pageOnly: true, uiName: 'Canvas or audio API in the extension’s own pages', regex: /\.toDataURL\s*\(|\.getImageData\s*\(|\b(?:new\s+)?(?:webkit)?OfflineAudioContext\s*\(|\bgetParameter\s*\(\s*[\w$]{0,40}\.?(?:UNMASKED_|RENDERER|VENDOR)|getBattery\s*\(|\benumerateDevices\s*\(/, ignoreNear: /rr_dataURL|rrweb/, severity: 'MEDIUM', cat: 'Fingerprinting', weight: 8 },
         // Session replay: records the page (DOM, inputs, mouse) like a video
         { name: 'Session replay recorder', regex: /\brr_dataURL\b|\brrweb(?:Snapshot|Event|-?player|Record)?\b|__rrweb|\bblockClass\s*:\s*['"]rr-block['"]|\b(?:LogRocket|FS\.identify|hotjar|_hjSettings|clarity\(\s*['"]set|replaysSessionSampleRate|startSessionRecording)\b/, severity: 'HIGH', cat: 'Surveillance', weight: 12 },
         { name: 'Remote script import', regex: /importScripts\s*\(\s*['"`]https?:|\bimport\s*\(\s*['"`]https?:/, severity: 'CRITICAL', cat: 'Remote Code / Injection', weight: 20 },
@@ -2294,7 +2159,9 @@ async function sendPrompt(text) {
         // Bare fetch( or window./self./globalThis.fetch( only: http.fetch(), this._$fetch() are wrappers
         // Regex text like fetch(?:Tarball|url) or fetch(structure|header) is skipped; a call
         // whose argument contains || (logical or) is still a call
-        { name: 'fetch()', regex: /(?<!function\s{0,4})(?:(?<![.$\w|])|(?<![.$\w|])(?:window|self|globalThis)\.)fetch\s*\((?!\?:|[^()|]{0,60}\|(?!\|))/, ignoreAt: /^(?:(?:window|self|globalThis)\.)?fetch\s*\(\s*(['"])(?!https?:|\/|\.|\$\{)[\w-]{1,40}\1\s*,\s*[A-Za-z_$]/, severity: 'MEDIUM', cat: 'Network Sink', weight: 5 },
+        // fetch('/js/x.js'), fetch(`${path}.wasm`) or fetch(runtime.getURL(...)) loads a file
+        // shipped inside the extension: no network involved
+        { name: 'fetch()', downgradeNear: { re: /^(?:(?:window|self|globalThis)\.)?fetch\s*\(\s*(?:(['"`])(?:\.{0,2}\/(?!\/)|[\w.-]{1,80}\.(?:wasm|m?js|json|txt|html|css|svg|png)\1)|`\$\{[^}`]{1,60}\}\.(?:wasm|m?js|json)`|[\w$.]{0,60}(?:runtime|extension)\.getURL\s*\()/, severity: 'LOW', name: 'Loads a file bundled with the extension' }, regex: /(?<!function\s{0,4})(?:(?<![.$\w|])|(?<![.$\w|])(?:window|self|globalThis)\.)fetch\s*\((?!\?:|[^()|]{0,60}\|(?!\|))/, ignoreAt: /^(?:(?:window|self|globalThis)\.)?fetch\s*\(\s*(['"])(?!https?:|\/|\.|\$\{)[\w-]{1,40}\1\s*,\s*[A-Za-z_$]/, severity: 'MEDIUM', cat: 'Network Sink', weight: 5 },
         { name: 'XMLHttpRequest', regex: /new\s+XMLHttpRequest\s*\(/, severity: 'MEDIUM', cat: 'Network Sink', weight: 5 },
         { name: 'WebSocket', regex: /new\s+WebSocket\s*\(/, severity: 'HIGH', cat: 'Network Sink', weight: 8 },
         // Bare eval only: obj.eval(...) is a library's own method, not the global eval
@@ -2310,7 +2177,8 @@ async function sendPrompt(text) {
         { name: 'atob() Base64 Decode', regex: /(?<![.\w$])atob\s*\(/, severity: 'LOW', cat: 'Obfuscation Indicator', weight: 3 },
         // Injecting the extension's own bundled file (src = runtime.getURL) is a lesser concern
         // than injecting remote or inline code
-        { name: 'Dynamic Script Injection', regex: /createElement\s*\(\s*['"]script['"]\s*\)/,
+        // In the extension's own pages, adding a <script> tag just loads its own code
+        { name: 'Dynamic Script Injection', pageOnly: true, uiName: 'Adds a script to its own extension page', regex: /createElement\s*\(\s*['"]script['"]\s*\)/,
           downgradeNear: { re: /\.src\s*=\s*[\w$.]{0,40}(?:runtime|extension)\.getURL\s*\(/, severity: 'LOW', name: 'Injects its own bundled script' },
           severity: 'HIGH', cat: 'Remote Code / Injection', weight: 14 },
         // Data-broker / research-panel metadata. Gated per file: needs a high-confidence term
@@ -2325,7 +2193,7 @@ async function sendPrompt(text) {
           severity: 'HIGH', cat: 'Data Monetization', weight: 12 },
         // Printable-ASCII escapes only (\x20-\x7f, \u0020-\u007f): hidden strings like "\x68\x74\x74\x70".
         // Non-Latin text (Arabic, Russian locale strings) and Unicode regex ranges are not obfuscation.
-        { name: 'Hex/Unicode Escape Sequence', regex: /(?:\\x[2-7][0-9a-fA-F]){5,512}|(?:\\u00[2-7][0-9a-fA-F]){4,512}/, severity: 'HIGH', cat: 'Obfuscation Indicator', weight: 14 }
+        { name: 'Hex/Unicode Escape Sequence', ignoreBefore: /\[(?:[^\]\\]|\\.){0,120}$/, regex: /(?:\\x[2-7][0-9a-fA-F]){5,512}|(?:\\u00[2-7][0-9a-fA-F]){4,512}/, severity: 'HIGH', cat: 'Obfuscation Indicator', weight: 14 }
       ];
 
       let obfCount = 0;
@@ -2381,14 +2249,24 @@ async function sendPrompt(text) {
           setRole(manifest.background.service_worker, 'background');
           (manifest.background.scripts || []).forEach(f => setRole(f, 'background'));
         }
+        const warGlobs = [];
         (manifest.web_accessible_resources || []).forEach(w => {
-          (typeof w === 'string' ? [w] : (w.resources || [])).forEach(r => { if (/\.m?js$/i.test(r)) setRole(r, 'web-accessible'); });
+          (typeof w === 'string' ? [w] : (w.resources || [])).forEach(r => {
+            if (typeof r !== 'string') return;
+            if (r.includes('*')) warGlobs.push(new RegExp('^' + r.replace(/^\.?\//, '').replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$'));
+            else if (/\.m?js$/i.test(r)) setRole(r, 'web-accessible');
+          });
         });
+        if (warGlobs.length) Object.keys(jsFiles).forEach(f => { if (warGlobs.some(g => g.test(rel(f)))) setRole(rel(f), 'web-accessible'); });
       }
       // Files injected at run time: executeScript({ files: [...] }) / insertCSS aside
       for (const content of Object.values(jsFiles)) {
         for (const m of content.matchAll(/executeScript\s*\(\s*\{[^}]{0,400}?files\s*:\s*\[([^\]]{0,400})\]/g)) {
           for (const f of m[1].matchAll(/['"`]([^'"`]{1,200}\.m?js)['"`]/g)) setRole(f[1], 'injected into pages');
+        }
+        // Manifest V2 form: tabs.executeScript(tabId, { file: '/js/x.js' })
+        for (const m of content.matchAll(/executeScript\s*\(\s*(?:[\w$.]{1,60}\s*,\s*)?\{[^}]{0,400}?\bfile\s*:\s*(['"`])([^'"`]{1,200}\.m?js)\1/g)) {
+          setRole(m[2], 'injected into pages');
         }
       }
       // Scripts loaded by the extension's own HTML pages (popup, options, side panel,
@@ -2399,12 +2277,46 @@ async function sendPrompt(text) {
         for (const s of parts) { if (s === '..') out.pop(); else if (s && s !== '.') out.push(s); }
         return out.join('/');
       };
+      const bgPage = manifest && manifest.background && manifest.background.page ? normPath('', manifest.background.page) : null;
       for (const [hp, html] of Object.entries(opts.htmlFiles || {})) {
         const page = rel(hp);
         const dir = page.includes('/') ? page.slice(0, page.lastIndexOf('/') + 1) : '';
         for (const m of html.matchAll(/<script\b[^>]{0,500}?\bsrc\s*=\s*["']([^"'?#]{1,300})/gi)) {
           if (/^(?:https?:)?\/\//i.test(m[1])) continue;
-          setRole(normPath(dir, m[1]), 'extension page');
+          setRole(normPath(dir, m[1]), page === bgPage ? 'background' : 'extension page');
+        }
+      }
+      // ES modules and importScripts inherit the role of the file that loads them
+      // (a background page often loads one module that imports everything else)
+      {
+        const byRel = new Map(Object.entries(jsFiles).map(([k, v]) => [rel(k), v]));
+        const queue = [...roles.keys()].filter(k => byRel.has(k));
+        const seen = new Set(queue);
+        while (queue.length) {
+          const parent = queue.shift();
+          const role = roles.get(parent);
+          const src = byRel.get(parent) || '';
+          const dir = parent.includes('/') ? parent.slice(0, parent.lastIndexOf('/') + 1) : '';
+          const specs = [];
+          for (const m of src.matchAll(/\bimport\s+(?:[\w$*{}\s,]{1,300}?\s+from\s+)?(['"])([^'"\n]{1,200})\1/g)) specs.push(m[2]);
+          for (const m of src.matchAll(/\bimport\s*\(\s*(['"])([^'"\n]{1,200})\1\s*\)/g)) specs.push(m[2]);
+          for (const m of src.matchAll(/\bimportScripts\s*\(([^)]{1,600})\)/g)) for (const s of m[1].matchAll(/(['"])([^'"]{1,200})\1/g)) specs.push(s[2]);
+          for (const m of src.matchAll(/\bnew\s+(?:Shared)?Worker\s*\(\s*(['"`])([^'"`\n]{1,200})\1/g)) specs.push(m[2]);
+          // A file named in a string ('lib/x/y.js', "y.js") is loaded by this file somehow:
+          // as a worker, a script tag or an injected file. It runs where this file runs.
+          for (const [child] of byRel) {
+            if (roles.has(child) || child === parent) continue;
+            const base = child.slice(child.lastIndexOf('/') + 1);
+            if (base.length < 6 || !src.includes(base)) continue;
+            if (new RegExp(`['"\`/]${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"\`?#]`).test(src)) specs.push('/' + child);
+          }
+          for (const spec of specs) {
+            if (/^(?:[a-z]+:)?\/\//i.test(spec) || !/^\.{0,2}\//.test(spec) && !/\.m?js$/i.test(spec)) continue;
+            const child = normPath(spec.startsWith('/') ? '' : dir, spec);
+            if (!byRel.has(child)) continue;
+            setRole(child, role);
+            if (!seen.has(child)) { seen.add(child); queue.push(child); }
+          }
         }
       }
 
@@ -2496,8 +2408,11 @@ async function sendPrompt(text) {
         let parsed;
         try { parsed = new URL(u); } catch (_) { return; }
         const domain = parsed.hostname.toLowerCase();
-        if (isLibraryReference(domain)) {
-          if (!libraryRefs.has(u)) libraryRefs.set(u, { url: u, domain, file: fileName });
+        const setAside = extra.comment ? 'link in a code comment'
+          : isReservedHost(domain) ? 'reserved name that never resolves'
+          : isLibraryReference(domain) || isDiscussionLink(parsed) ? 'documentation or library link' : null;
+        if (setAside) {
+          if (!libraryRefs.has(u)) libraryRefs.set(u, { url: u, domain, file: fileName, why: setAside });
           return;
         }
         const platform = platformOf(domain);
@@ -2506,13 +2421,15 @@ async function sendPrompt(text) {
           if (!platformsSeen.has(platform)) platformsSeen.set(platform, fileName);
         }
         const isTracker = KNOWN_TRACKERS.some(t => domain === t || domain.endsWith('.' + t));
+        // Ad and tracker blockers name trackers so they can block or stand in for them
+        const trackerExpected = isTracker && !!(profile && profile.trackersExpected);
         if (endpointMap.has(u)) return;
-        endpointMap.set(u, { url: u, domain, isTracker, platform, file: fileName, ...extra });
+        endpointMap.set(u, { url: u, domain, isTracker, trackerExpected, platform, file: fileName, ...extra });
         if (isTracker) {
           exfilCount++;
           if (!trackerDomainsSeen.has(domain)) {
             trackerDomainsSeen.add(domain);
-            const add = Math.min(10, TRACKER_SCORE_CAP - trackerScore);
+            const add = Math.min(trackerExpected ? 2 : 10, TRACKER_SCORE_CAP - trackerScore);
             trackerScore += add;
             score += add;
           }
@@ -2523,8 +2440,21 @@ async function sendPrompt(text) {
         const lines = content.split(/\r?\n/);
         lineCache.set(fileName, lines);
 
-        // Extract URLs
-        (content.match(urlRegex) || []).forEach(raw => recordEndpoint(cleanUrl(raw), fileName));
+        // Extract URLs. A link inside a code comment is documentation, not a server the
+        // extension talks to.
+        let inBlockComment = false;
+        lines.forEach(line => {
+          const t = line.trimStart();
+          const commentLine = t.length < 2000 && /^(\/\/|\/\*|\*)/.test(t);
+          // Character ranges of this line that sit inside /* ... */ (string-aware; long
+          // minified lines are skipped for speed)
+          let ranges = [];
+          if (line.length < 4000) ({ ranges, inBlock: inBlockComment } = blockCommentRanges(line, inBlockComment));
+          for (const m of line.matchAll(urlRegex)) {
+            const inComment = commentLine || ranges.some(([a, b]) => m.index >= a && m.index < b) || afterLineComment(line.slice(0, m.index));
+            recordEndpoint(cleanUrl(m[0]), fileName, inComment ? { comment: true } : {});
+          }
+        });
 
         const pageCode = inPageContext(fileName);
         const fileRole = roleOf(fileName) || (haveRoles ? (UI_NAME.test(rel(fileName)) ? 'extension page (by file name)' : 'unknown, judged as page code') : null);
@@ -2544,6 +2474,7 @@ async function sendPrompt(text) {
             for (const m of line.matchAll(pat.g)) {
               if (pat.ignoreAt && pat.ignoreAt.test(line.slice(m.index, m.index + 60))) continue;
               if (pat.ignoreNear && pat.ignoreNear.test(line.slice(Math.max(0, m.index - 300), m.index + m[0].length + 300))) continue;
+              if (pat.ignoreBefore && pat.ignoreBefore.test(line.slice(Math.max(0, m.index - 130), m.index))) continue;
 
               let severity = pat.severity;
               let indicator = pat.name;
@@ -2557,7 +2488,7 @@ async function sendPrompt(text) {
               }
               if (pat.pageOnly && !pageCode) {
                 severity = 'LOW';
-                indicator = `${pat.name} (extension’s own UI)`;
+                indicator = pat.uiName || `${pat.name} (extension’s own UI)`;
                 weight = 1;
                 feedsCapabilities = false;
               }
@@ -2748,16 +2679,20 @@ async function sendPrompt(text) {
           files = sameFile;
           evidence = [...new Set(sameFile.flatMap(f => evidenceIn(fileIndicators.get(f))))];
         } else if (satisfied(allIndicators)) {
-          severity = LOWER[rule.severity];
+          // Each piece exists somewhere, but never together in one file. In a large
+          // extension that's almost guaranteed, so it's listed as weak evidence: low
+          // severity, one point, and kept out of the verdict and the policy check.
+          severity = 'LOW';
           evidence = evidenceIn(allIndicators);
           files = [...fileIndicators].filter(([, set]) => evidence.some(e => set.has(e))).map(([f]) => f);
-          scope = `Spread across ${files.length} files`;
+          scope = `Pieces found in ${files.length} separate files`;
         } else {
           continue;
         }
+        const crossFile = !sameFile.length;
         const purposeNote = profile && profile.caps[rule.id] ? profile.caps[rule.id] : null;
-        capabilities.push({ id: rule.id, title: rule.title, severity, desc: rule.desc, scope, files, evidence, expected: !!purposeNote, purposeNote });
-        const w = CAP_WEIGHT[severity];
+        capabilities.push({ id: rule.id, title: rule.title, severity, desc: rule.desc, scope, files, evidence, expected: !!purposeNote, purposeNote, crossFile });
+        const w = crossFile ? 1 : CAP_WEIGHT[severity];
         scoreOnce('capability:' + rule.id, purposeNote ? Math.round(w * EXPECTED_WEIGHT) : w);
       }
       const sevRank = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
@@ -2820,7 +2755,7 @@ async function sendPrompt(text) {
           : { id: null, label: null, source: purposeSource },
         // What the stated purpose doesn't explain: the part "it's designed that way" can't answer
         beyondPurpose: profile ? [
-          ...capabilities.filter(c => !c.expected).map(c => c.title),
+          ...capabilities.filter(c => !c.expected && !c.crossFile).map(c => c.title),
           ...permFindings.filter(p => !p.expected && (p.severity === 'CRITICAL' || p.severity === 'HIGH')).map(p => `${p.permission} permission`)
         ] : [],
         capabilities,
@@ -2902,11 +2837,12 @@ async function sendPrompt(text) {
         : '';
 
       const caps = report.capabilities || [];
-      const capsBeyond = caps.filter(c => !c.expected);
-      const capsExpected = caps.filter(c => c.expected);
+      const capsWeak = caps.filter(c => c.crossFile);
+      const capsBeyond = caps.filter(c => !c.expected && !c.crossFile);
+      const capsExpected = caps.filter(c => c.expected && !c.crossFile);
       document.getElementById('badge-cap-count').textContent = pur.id
         ? `${capsBeyond.length} beyond its purpose, ${capsExpected.length} expected`
-        : plural(caps.length, 'pattern', 'patterns');
+        : plural(caps.length - capsWeak.length, 'pattern', 'patterns');
       const capHtml = (c) => `
           <li>
             <div class="finding-head"><span class="finding-title">${escapeHtml(c.title)}</span><span class="row" style="gap: var(--s-1)">${purposeTag(c.expected)}${severityBadgeHtml(c.severity)}</span></div>
@@ -2916,15 +2852,26 @@ async function sendPrompt(text) {
             <div class="cap-files">${c.files.slice(0, 6).map(escapeHtml).join(', ')}${c.files.length > 6 ? `, and ${c.files.length - 6} more` : ''}</div>
           </li>`;
       let capsMarkup;
-      if (!caps.length) {
-        capsMarkup = empty('No dangerous combinations. Individual findings below may still matter.');
+      const strong = caps.length - capsWeak.length;
+      if (!strong) {
+        capsMarkup = empty('No dangerous combinations in any single file. Individual findings below may still matter.');
       } else if (pur.id) {
         capsMarkup =
           `<li class="group-head">Beyond its stated purpose</li>` +
           (capsBeyond.length ? capsBeyond.map(capHtml).join('') : empty(`Nothing here: every combination found is explained by it being ${escapeHtml(forPurpose)}.`)) +
           (capsExpected.length ? `<li class="group-head">Expected for ${escapeHtml(forPurpose)}</li>` + capsExpected.map(capHtml).join('') : '');
       } else {
-        capsMarkup = caps.map(capHtml).join('');
+        capsMarkup = caps.filter(c => !c.crossFile).map(capHtml).join('');
+      }
+      // Weak evidence: each piece exists, but in different files. Collapsed by default.
+      if (capsWeak.length) {
+        capsMarkup += `
+          <li>
+            <details>
+              <summary class="caption" style="cursor: pointer; min-height: 44px; display: list-item; padding-block: var(--s-2)">${plural(capsWeak.length, 'combination', 'combinations')} only possible if separate files work together (weak evidence, not scored)</summary>
+              <ul class="findings" style="margin-top: var(--s-3)">${capsWeak.map(capHtml).join('')}</ul>
+            </details>
+          </li>`;
       }
       document.getElementById('list-capabilities').innerHTML = capsMarkup;
 
@@ -2939,8 +2886,8 @@ async function sendPrompt(text) {
       document.getElementById('list-surface').innerHTML = report.attackSurface.length
         ? report.attackSurface.map(s => `
           <li>
-            <div class="finding-head"><span class="finding-title">${escapeHtml(s.title)}</span>${severityBadgeHtml(s.severity)}</div>
-            <p class="finding-desc">${escapeHtml(s.detail)}</p>
+            <div class="finding-head"><span class="finding-title">${escapeHtml(s.title)}</span><span class="row" style="gap: var(--s-1)">${s.id && pur.id ? purposeTag(s.expected) : ''}${severityBadgeHtml(s.severity)}</span></div>
+            ${s.detail ? `<p class="finding-desc">${escapeHtml(s.detail)}</p>` : ''}
           </li>`).join('')
         : empty('No exposed resources, external messaging or weak content security policy.');
 
@@ -2948,16 +2895,16 @@ async function sendPrompt(text) {
       const refsHtml = refs.length ? `
           <li>
             <details>
-              <summary class="caption" style="cursor: pointer; min-height: 44px; display: list-item; padding-block: var(--s-2)">${plural(refs.length, 'library or documentation link', 'library and documentation links')} set aside (XML namespaces, framework docs, repo pages)</summary>
+              <summary class="caption" style="cursor: pointer; min-height: 44px; display: list-item; padding-block: var(--s-2)">${plural(refs.length, 'link', 'links')} set aside: documentation, links in code comments, library pages and reserved names</summary>
               <ul class="findings" style="margin-top: var(--s-3); gap: var(--s-2)">
-                ${refs.map(r => `<li><div class="where">${escapeHtml(r.url)}</div><div class="caption">Found in ${escapeHtml(r.file)}</div></li>`).join('')}
+                ${refs.map(r => `<li><div class="where">${escapeHtml(r.url)}</div><div class="caption">${r.why ? `${escapeHtml(r.why[0].toUpperCase() + r.why.slice(1))}, in` : 'Found in'} ${escapeHtml(r.file)}</div></li>`).join('')}
               </ul>
             </details>
           </li>` : '';
       document.getElementById('list-endpoints').innerHTML = (report.endpoints.length
         ? report.endpoints.map(ep => `
           <li>
-            <div class="finding-head"><span class="finding-title">${escapeHtml(ep.domain)}</span><span class="row" style="gap: var(--s-1)">${ep.isTracker ? severityBadgeHtml('HIGH', ', known tracker') : ''}${ep.platform ? `<span class="tag">other platform</span>` : ''}${ep.decoded ? `<span class="tag">hidden in Base64</span>` : ''}</span></div>
+            <div class="finding-head"><span class="finding-title">${escapeHtml(ep.domain)}</span><span class="row" style="gap: var(--s-1)">${ep.isTracker ? (ep.trackerExpected ? `<span class="tag">known tracker</span>${expectedTag}` : severityBadgeHtml('HIGH', ', known tracker')) : ''}${ep.platform ? `<span class="tag">other platform</span>` : ''}${ep.decoded ? `<span class="tag">hidden in Base64</span>` : ''}</span></div>
             <div class="where">${escapeHtml(ep.url)}</div>
             <div class="caption">Found in ${escapeHtml(ep.file)}</div>
           </li>`).join('')
@@ -2967,9 +2914,9 @@ async function sendPrompt(text) {
         ? report.codeFindings.map((c, i) => `
           <li>
             <div class="finding-head"><span class="finding-title">${escapeHtml(c.indicator)}</span><span class="row" style="gap: var(--s-1)">${c.expected ? expectedTag : ''}${severityBadgeHtml(c.severity)}</span></div>
-            <div class="where">${escapeHtml(c.file)}${c.line === '—' ? '' : `, line ${c.line}`}${c.column ? `, column ${c.column}` : ''}, ${escapeHtml(c.category.toLowerCase())}${c.role ? `, runs as ${escapeHtml(c.role)}` : ''}</div>
+            <div class="where">${escapeHtml(c.file)}${c.line === '—' ? '' : `, line ${c.line}`}${c.column ? `, column ${c.column}` : ''}${c.category ? `, ${escapeHtml(c.category.toLowerCase())}` : ''}${c.role ? `, runs as ${escapeHtml(c.role)}` : ''}</div>
             ${c.alsoIn ? `<p class="caption">Same code also in ${c.alsoIn.length === 1 ? escapeHtml(c.alsoIn[0]) : `${c.alsoIn.length} other files: ${c.alsoIn.map(escapeHtml).join(', ')}`}</p>` : ''}
-            <pre class="evidence">${escapeHtml(c.snippet)}</pre>
+            ${c.snippet ? `<pre class="evidence">${escapeHtml(c.snippet)}</pre>` : ''}
             ${c.decoded ? `<div class="decoded-label">Decodes to</div><pre class="evidence">${escapeHtml(c.decoded)}</pre>` : ''}
             ${c.nearUrl ? `<p class="caption">Nearest endpoint in the code: <code>${escapeHtml(c.nearUrl)}</code></p>` : ''}
             ${typeof c.line === 'number' && lastAuditSources && lastAuditSources[c.file] ? `<details class="ctx-toggle" data-i="${i}"><summary>Show the code around it</summary><div class="ctx-body"></div></details>` : ''}
@@ -3043,7 +2990,7 @@ async function sendPrompt(text) {
     const NEG = "(?:do(?:es)?\\s+not|don['’]t|doesn['’]t|never|will\\s+not|won['’]t|cannot|can['’]t|not|no\\s+longer)";
     const negClaim = (verbs, objects) => new RegExp(`\\b${NEG}\\s+(?:\\S+\\s+){0,4}?(?:${verbs})\\w*\\b(?:\\s+\\S+){0,6}?\\s+(?:${objects})`, 'i');
 
-    const capEvidence = (r, ids) => (r.capabilities || []).filter(c => ids.includes(c.id))
+    const capEvidence = (r, ids) => (r.capabilities || []).filter(c => ids.includes(c.id) && !c.crossFile)
       .map(c => ({ text: `${c.title} (${c.scope.toLowerCase()}: ${c.files.slice(0, 2).join(', ')})`, expected: !!c.expected }));
     const permEvidence = (r, perms) => (r.permissions || []).filter(p => perms.includes(p.permission))
       .map(p => ({ text: `Requests the ${p.permission} permission`, expected: !!p.expected }));
@@ -3079,11 +3026,11 @@ async function sendPrompt(text) {
         claims: [negClaim('sell|share|rent|trade|disclose|transfer|provide|give',
           "third[\\s-]+part(?:y|ies)|advertis\\w*|data\\s+brokers?|partners|marketers|other\\s+companies")],
         evidence: (r) => [...capEvidence(r, ['panel']), ...findingEvidence(r, ['Panel / clickstream metadata', 'Session replay recorder']),
-          ...(r.endpoints || []).filter(e => e.isTracker).slice(0, 3).map(e => ({ text: `Names the tracker ${e.domain}`, expected: false }))] },
+          ...(r.endpoints || []).filter(e => e.isTracker && !e.trackerExpected).slice(0, 3).map(e => ({ text: `Names the tracker ${e.domain}`, expected: false }))] },
       { id: 'tracking', label: 'tracking and analytics',
         claims: [/\b(?:no|zero|without|free\s+of|do(?:es)?\s+not\s+use|don['’]t\s+use|never\s+use|not\s+use)\s+(?:\S+\s+){0,2}?(?:tracking|trackers?|analytics|telemetry)\b/i,
           negClaim('track|monitor|profile|fingerprint', 'you|users?|your\\s+activity')],
-        evidence: (r) => [...(r.endpoints || []).filter(e => e.isTracker).slice(0, 3).map(e => ({ text: `Names the tracker ${e.domain}`, expected: false })),
+        evidence: (r) => [...(r.endpoints || []).filter(e => e.isTracker && !e.trackerExpected).slice(0, 3).map(e => ({ text: `Names the tracker ${e.domain}`, expected: false })),
           ...findingEvidence(r, ['navigator.sendBeacon', 'Session replay recorder', 'Fingerprinting API', 'Uninstall tracking URL'])] },
       { id: 'local', label: 'data staying on your device',
         claims: [/\b(?:never\s+leaves?|stays?\s+(?:on|in)\s+your\s+(?:device|browser|computer)|(?:stored|processed|kept)\s+(?:only\s+)?(?:locally|on\s+your\s+(?:device|computer))|works\s+(?:fully\s+|completely\s+)?offline|nothing\s+is\s+(?:ever\s+)?(?:sent|uploaded|transmitted)|no\s+data\s+(?:is\s+)?(?:ever\s+)?(?:sent|uploaded|transmitted|leaves))/i],
@@ -3162,12 +3109,14 @@ async function sendPrompt(text) {
       list.innerHTML = pc.claims.length
         ? pc.claims.map(c => `
           <li>
-            <div class="finding-head"><span class="caption">About ${escapeHtml(c.topics.join(', '))}</span>
+            <div class="finding-head"><span class="caption">${c.topics.length ? `About ${escapeHtml(c.topics.join(', '))}` : 'Promise'}</span>
               <span class="sev ${c.verdict === 'can' ? 'verdict-can' : 'verdict-unseen'}">${c.verdict === 'can' ? 'The code can do this' : 'Not seen in the code'}</span></div>
             <blockquote class="claim-quote">${escapeHtml(c.sentence)}</blockquote>
             ${c.evidence.length
               ? `<ul class="claim-evidence">${c.evidence.map(e => `<li>${escapeHtml(e.text)}${e.expected && pur ? ` <span class="caption">(expected for ${escapeHtml(pur)})</span>` : ''}</li>`).join('')}</ul>`
-              : `<p class="finding-desc">Nothing in this report shows the code doing this. Static analysis can’t see code the extension downloads later.</p>`}
+              : c.verdict === 'can'
+                ? `<p class="finding-desc">The evidence is listed in the full report.</p>`
+                : `<p class="finding-desc">Nothing in this report shows the code doing this. Static analysis can’t see code the extension downloads later.</p>`}
           </li>`).join('')
         : `<li class="empty">No checkable promises found. ExtAudit looks for statements such as “we don’t collect your browsing history”, “we never sell your data to third parties” or “your data stays on your device”.</li>`;
     }
@@ -3181,26 +3130,78 @@ async function sendPrompt(text) {
     const unb64url = (str) => { const s = atob(str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4)); return Uint8Array.from(s, c => c.charCodeAt(0)); };
     async function pipeBytes(bytes, stream) { return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer()); }
 
+    // Share links carry a compact summary (v2): rule ids, severities and short labels.
+    // The wording is rebuilt from this page's own tables, so links stay short and contain
+    // no code, no file contents and no decoded secrets.
+    const SEV_ORDER = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
     function shareSummary(r) {
       const cut = (s, n) => (typeof s === 'string' && s.length > n ? s.slice(0, n - 1) + '…' : s);
+      const si = (s) => Math.max(0, SEV_ORDER.indexOf(s));
+      const strongCaps = (r.capabilities || []).filter(c => !c.crossFile);
+      const hosts = new Map();
+      for (const e of r.endpoints || []) {
+        if (e.decoded || hosts.has(e.domain)) continue;
+        hosts.set(e.domain, (e.isTracker ? 1 : 0) | (e.trackerExpected ? 2 : 0) | (e.platform ? 4 : 0));
+      }
       return {
-        v: 1,
-        timestamp: r.timestamp, packageName: r.packageName, extensionName: r.extensionName, manifestName: r.manifestName,
-        description: cut(r.description, 300), version: r.version, manifestVersion: r.manifestVersion,
-        riskScore: r.riskScore, riskLevel: r.riskLevel, purpose: r.purpose, beyondPurpose: r.beyondPurpose, stats: r.stats,
-        capabilities: (r.capabilities || []).map(c => ({ ...c, files: c.files.slice(0, 4) })),
-        permissions: r.permissions,
-        attackSurface: (r.attackSurface || []).map(s => ({ ...s, detail: cut(s.detail, 300) })),
-        endpoints: (r.endpoints || []).slice(0, 40).map(e => ({ url: cut(e.url, 180), domain: e.domain, isTracker: e.isTracker, platform: e.platform, decoded: e.decoded, file: e.file })),
-        codeFindings: (r.codeFindings || []).slice(0, 30).map(c => ({
-          severity: c.severity, category: c.category, indicator: c.indicator, file: c.file, role: c.role, line: c.line, column: c.column,
-          snippet: cut(c.snippet, 200), alsoIn: c.alsoIn ? c.alsoIn.slice(0, 5) : undefined, expected: c.expected, nearUrl: c.nearUrl,
-          decoded: c.decoded ? '(decoded value left out of shared links)' : undefined
-        })),
-        libraryReferences: [],
-        store: r.store,
-        policyCheck: r.policyCheck
+        v: 2,
+        t: String(r.timestamp).slice(0, 10),
+        n: cut(r.extensionName, 80), ver: r.version, mv: r.manifestVersion,
+        s: r.riskScore, x: [r.stats ? r.stats.exfil : 0, r.stats ? r.stats.obf : 0],
+        p: (r.purpose && r.purpose.id) || 0, ps: r.purpose && r.purpose.source === 'chosen' ? 1 : 0,
+        c: strongCaps.map(c => [CAPABILITY_RULES.findIndex(x => x.id === c.id), si(c.severity), c.expected ? 1 : 0, c.files.length]),
+        m: (r.permissions || []).filter(x => x.severity !== 'LOW').slice(0, 25).map(x => [x.permission, si(x.severity), x.expected ? 1 : 0]),
+        a: (r.attackSurface || []).slice(0, 10).map(s => [cut(s.title, 70), si(s.severity), s.expected ? 1 : 0]),
+        e: [...hosts].slice(0, 12),
+        f: (r.codeFindings || []).filter(c => c.severity !== 'LOW').slice(0, 12).map(c => [cut(c.indicator, 60), si(c.severity), cut(c.file, 70), c.line, c.expected ? 1 : 0]),
+        o: r.policyCheck ? r.policyCheck.claims.slice(0, 4).map(c => [c.verdict === 'can' ? 1 : 0, cut(c.sentence, 140)]) : 0,
+        st: r.store ? [r.store.dailyUsers, r.store.rating, r.store.ratingCount, String(r.store.lastUpdated || '').slice(0, 10), r.store.recommended ? 1 : 0, (r.store.authors || []).slice(0, 2).join(', ')] : 0
       };
+    }
+
+    // Rebuild a full report object from a v2 summary (the sanitizer runs on the result)
+    function expandShareV2(c) {
+      const sv = (i) => SEV_ORDER[i] || 'LOW';
+      const prof = c.p && PURPOSE_PROFILES[c.p] ? PURPOSE_PROFILES[c.p] : null;
+      const caps = (Array.isArray(c.c) ? c.c : []).map(row => {
+        const rule = CAPABILITY_RULES[row[0]];
+        if (!rule) return null;
+        const note = row[2] && prof ? prof.caps[rule.id] || null : null;
+        return { id: rule.id, title: rule.title, severity: sv(row[1]), desc: rule.desc, scope: row[3] > 1 ? `In ${row[3]} files` : 'In one file', files: [], evidence: [], expected: !!note, purposeNote: note };
+      }).filter(Boolean);
+      const perms = (Array.isArray(c.m) ? c.m : []).map(row => ({ permission: String(row[0]), severity: sv(row[1]), desc: (PERMISSION_RULES[row[0]] || {}).desc || 'Access to a set of websites.', expected: !!row[2] }));
+      const score = Number(c.s) || 0;
+      return {
+        timestamp: c.t, packageName: c.n, extensionName: c.n, version: c.ver, manifestVersion: c.mv,
+        riskScore: score, riskLevel: score >= 75 ? 'CRITICAL' : score >= 50 ? 'HIGH' : score >= 25 ? 'MEDIUM' : 'LOW',
+        purpose: prof ? { id: c.p, label: prof.label, article: prof.article, short: prof.short, source: c.ps ? 'chosen' : 'detected', why: prof.why } : { id: null, source: 'none' },
+        beyondPurpose: prof ? [...caps.filter(x => !x.expected).map(x => x.title), ...perms.filter(x => !x.expected && (x.severity === 'CRITICAL' || x.severity === 'HIGH')).map(x => `${x.permission} permission`)] : [],
+        stats: { exfil: Array.isArray(c.x) ? c.x[0] : 0, obf: Array.isArray(c.x) ? c.x[1] : 0 },
+        capabilities: caps,
+        permissions: perms,
+        attackSurface: (Array.isArray(c.a) ? c.a : []).map(row => ({ title: String(row[0]), severity: sv(row[1]), detail: '', id: 'shared', expected: !!row[2] })),
+        endpoints: (Array.isArray(c.e) ? c.e : []).map(row => ({ url: `https://${row[0]}`, domain: String(row[0]), isTracker: !!(row[1] & 1), trackerExpected: !!(row[1] & 2), platform: row[1] & 4 ? 'platform' : null, file: '' })),
+        codeFindings: (Array.isArray(c.f) ? c.f : []).map(row => ({ indicator: String(row[0]), severity: sv(row[1]), file: String(row[2]), line: typeof row[3] === 'number' ? row[3] : '—', expected: !!row[4], category: '', snippet: '' })),
+        policyCheck: Array.isArray(c.o) ? { claims: c.o.map(row => ({ sentence: String(row[1]), topics: [], verdict: row[0] ? 'can' : 'not-seen', evidence: [] })) } : null,
+        store: Array.isArray(c.st) ? { dailyUsers: c.st[0], rating: c.st[1], ratingCount: c.st[2], lastUpdated: c.st[3] || null, recommended: !!c.st[4], authors: c.st[5] ? String(c.st[5]).split(', ') : [] } : null
+      };
+    }
+
+    // Plain text for posts: what was found, in a sentence or three, then the link
+    function shareSummaryText(r, link) {
+      const sev = (SEVERITY[r.riskLevel] || SEVERITY.LOW).label.toLowerCase();
+      const parts = [`${r.extensionName}${r.version && r.version !== 'N/A' ? ` ${r.version}` : ''}: ExtAudit risk score ${r.riskScore}/100 (${sev}).`];
+      const pur = r.purpose && r.purpose.id ? `${r.purpose.article} ${r.purpose.label}` : '';
+      const beyond = r.beyondPurpose || [];
+      if (pur) parts.push(beyond.length
+        ? `Judged as ${pur}. Not explained by that purpose: ${beyond.slice(0, 4).join('; ')}${beyond.length > 4 ? ', and more' : ''}.`
+        : `Judged as ${pur}. Everything flagged is explained by that purpose.`);
+      if (r.policyCheck && r.policyCheck.claims.length) {
+        const can = r.policyCheck.claims.filter(c => c.verdict === 'can').length;
+        parts.push(`${can} of ${r.policyCheck.claims.length} privacy-policy promises describe things the code can do.`);
+      }
+      parts.push('This shows what the code can do, not proof that it does.');
+      return `${parts.join(' ')}\n\nReport: ${link}`;
     }
 
     async function encodeShare(r) {
@@ -3243,10 +3244,10 @@ async function sendPrompt(text) {
         purpose: r.purpose && typeof r.purpose === 'object' ? { id: str(r.purpose.id) || null, label: str(r.purpose.label) || null, article: str(r.purpose.article, 'a'), short: str(r.purpose.short) || null, source: str(r.purpose.source, 'none'), why: str(r.purpose.why) } : { id: null, source: 'none' },
         beyondPurpose: (Array.isArray(r.beyondPurpose) ? r.beyondPurpose : []).map(x => str(x)).filter(Boolean),
         stats: { exfil: num(r.stats && r.stats.exfil) || 0, obf: num(r.stats && r.stats.obf) || 0 },
-        capabilities: arr(r.capabilities).map(c => ({ id: str(c.id), title: str(c.title), severity: sev(c.severity), desc: str(c.desc), scope: str(c.scope), files: (c.files || []).map(f => str(f)), evidence: (c.evidence || []).map(e => str(e)), expected: c.expected === true, purposeNote: c.purposeNote && typeof c.purposeNote === 'object' ? { uses: str(c.purposeNote.uses), check: str(c.purposeNote.check) } : null })),
+        capabilities: arr(r.capabilities).map(c => ({ id: str(c.id), title: str(c.title), severity: sev(c.severity), desc: str(c.desc), scope: str(c.scope), files: (c.files || []).map(f => str(f)), evidence: (c.evidence || []).map(e => str(e)), expected: c.expected === true, crossFile: c.crossFile === true, purposeNote: c.purposeNote && typeof c.purposeNote === 'object' ? { uses: str(c.purposeNote.uses), check: str(c.purposeNote.check) } : null })),
         permissions: arr(r.permissions).map(x => ({ permission: str(x.permission), severity: sev(x.severity), desc: str(x.desc), expected: x.expected === true })),
-        attackSurface: arr(r.attackSurface).map(s => ({ severity: sev(s.severity), title: str(s.title), detail: str(s.detail) })),
-        endpoints: arr(r.endpoints).map(e => ({ url: str(e.url), domain: str(e.domain), isTracker: e.isTracker === true, platform: str(e.platform) || null, decoded: e.decoded === true, file: str(e.file) })),
+        attackSurface: arr(r.attackSurface).map(s => ({ severity: sev(s.severity), title: str(s.title), detail: str(s.detail), id: str(s.id) || null, expected: s.expected === true })),
+        endpoints: arr(r.endpoints).map(e => ({ url: str(e.url), domain: str(e.domain), isTracker: e.isTracker === true, trackerExpected: e.trackerExpected === true, platform: str(e.platform) || null, decoded: e.decoded === true, file: str(e.file) })),
         codeFindings: arr(r.codeFindings).map(c => ({ severity: sev(c.severity), category: str(c.category), indicator: str(c.indicator), file: str(c.file), role: str(c.role) || null,
           line: typeof c.line === 'number' ? Math.round(c.line) : '—', column: typeof c.column === 'number' ? Math.round(c.column) : null, snippet: str(c.snippet),
           alsoIn: Array.isArray(c.alsoIn) ? c.alsoIn.map(f => str(f)) : undefined, expected: c.expected === true, nearUrl: str(c.nearUrl) || null, decoded: str(c.decoded) || null })),
@@ -3257,28 +3258,36 @@ async function sendPrompt(text) {
       };
     }
 
-    async function copyShareLink() {
-      if (!lastAuditReport) { showToast('Run an audit first.'); return; }
+    async function buildShareLink() {
       const payload = await encodeShare(lastAuditReport);
-      const link = `${location.href.split('#')[0]}#r=${payload}`;
+      return `${location.href.split('#')[0]}#r=${payload}`;
+    }
+
+    async function copyShare(kind) {
+      if (!lastAuditReport) { showToast('Run an audit first.'); return; }
+      const link = await buildShareLink();
+      const text = kind === 'summary' ? shareSummaryText(lastAuditReport, link) : link;
       const box = document.getElementById('share-box');
       const input = document.getElementById('share-link');
-      input.value = link;
+      input.value = text;
       box.hidden = false;
-      document.getElementById('share-note').textContent = `${link.length.toLocaleString()} characters. Anyone with the link can read this report. It lives only in the link: nothing is stored on a server. Decoded secrets are left out.`;
+      document.getElementById('share-note').textContent =
+        'Anyone with the link can open a summary of this report. The summary is stored in the link itself, so nothing is uploaded. Code, file contents and secrets are left out.';
       try {
-        await navigator.clipboard.writeText(link);
-        showToast('Share link copied.');
+        await navigator.clipboard.writeText(text);
+        showToast(kind === 'summary' ? 'Summary and link copied.' : 'Share link copied.');
       } catch (_) {
         input.focus(); input.select();
-        showToast('Copy the link from the box under the buttons.');
+        showToast('Copy it from the box under the buttons.');
       }
     }
+    const copyShareLink = () => copyShare('link');
 
     async function loadSharedFromHash() {
       if (!location.hash.startsWith('#r=')) return;
       try {
-        const report = sanitizeShared(await decodeShare(location.hash.slice(3)));
+        const raw = await decodeShare(location.hash.slice(3));
+        const report = sanitizeShared(raw && raw.v === 2 ? expandShareV2(raw) : raw);
         lastAuditInputs = null;
         lastAuditSources = null;
         lastAuditReport = report;
@@ -3299,7 +3308,7 @@ async function sendPrompt(text) {
       if (!sharedView) return;
       const when = new Date(report.timestamp);
       document.getElementById('shared-banner-text').textContent =
-        `Shared ExtAudit report for ${report.extensionName}, created ${Number.isFinite(when.getTime()) ? when.toLocaleDateString(undefined, { dateStyle: 'long' }) : 'at an unknown date'}. It’s a summary: the extension’s code isn’t included, so code views and re-judging aren’t available. Load the package to check it yourself.`;
+        `Shared summary of an ExtAudit report for ${report.extensionName}, created ${Number.isFinite(when.getTime()) ? when.toLocaleDateString(undefined, { dateStyle: 'long' }) : 'on an unknown date'}. It doesn’t include the extension’s code, so details and code views aren’t available. Load the extension to check it yourself.`;
     }
 
     function leaveSharedView() {
@@ -3411,13 +3420,13 @@ async function sendPrompt(text) {
           ] : []),
           ``,
           `## What the Code Adds Up To (${(r.capabilities || []).length})`,
-          ...(r.capabilities || []).map(c => `- **[${c.severity}]**${c.expected ? ' **[EXPECTED]**' : ''} ${c.title}. ${c.desc}${c.expected && c.purposeNote ? `\n  Why ${r.purpose.article} ${r.purpose.label} uses it: ${c.purposeNote.uses} What to check: ${c.purposeNote.check}` : ''}\n  ${c.scope}: ${c.evidence.join(', ')}. Files: ${c.files.join(', ')}`),
+          ...(r.capabilities || []).map(c => `- **[${c.severity}]**${c.crossFile ? ' **[WEAK: pieces in separate files]**' : ''}${c.expected ? ' **[EXPECTED]**' : ''} ${c.title}. ${c.desc}${c.expected && c.purposeNote ? `\n  Why ${r.purpose.article} ${r.purpose.label} uses it: ${c.purposeNote.uses} What to check: ${c.purposeNote.check}` : ''}\n  ${c.scope}: ${c.evidence.join(', ')}. Files: ${c.files.join(', ')}`),
           ``,
           `## Flagged Permissions (${r.permissions.length})`,
           ...r.permissions.map(p => `- **[${p.severity}]**${p.expected ? ' **[EXPECTED]**' : ''} \`${p.permission}\`: ${p.desc}`),
           ``,
           `## Attack Surface Checks (${r.attackSurface.length})`,
-          ...r.attackSurface.map(s => `- **[${s.severity}]** ${s.title}: ${s.detail}`),
+          ...r.attackSurface.map(s => `- **[${s.severity}]**${s.expected ? ' **[EXPECTED]**' : ''} ${s.title}: ${s.detail}`),
           ``,
           `## Extracted Endpoints (${r.endpoints.length})`,
           ...r.endpoints.map(e => `- ${e.isTracker ? '**[TRACKER]** ' : ''}${e.platform ? '**[OTHER PLATFORM]** ' : ''}${e.decoded ? '**[HIDDEN IN BASE64]** ' : ''}${mdCode(e.url)} (${e.file})`),
@@ -3442,678 +3451,9 @@ async function sendPrompt(text) {
       }
     }
 
-    // =========================================================================
-    // MODULE 2: LIVE PRIVACY MONITOR SANDBOX (REAL API HOOKS)
-    // =========================================================================
-
-    const telemetryEvents = [];
-    let activeMonitorFilter = 'ALL';
-    let isInternalCall = false; // Prevents app UI from polluting the telemetry log
-    // What caused the call: set while a probe or the user's snippet runs synchronously.
-    // Anything else (including async callbacks) is attributed to "this page".
-    let currentTrigger = null;
-    let lastEventId = 0;
-
-    function recordTelemetry(category, api, detail, risk = 'MEDIUM', _origin) {
-      if (isInternalCall) return;
-      const ev = {
-        id: ++lastEventId,
-        timestamp: new Date().toISOString().split('T')[1].slice(0, 12),
-        category,
-        api,
-        detail: String(detail).slice(0, 180),
-        risk,
-        origin: currentTrigger || 'this page'
-      };
-      telemetryEvents.unshift(ev);
-      if (telemetryEvents.length > 250) telemetryEvents.pop();
-      updateTelemetryCounters();
-      renderTelemetryStream();
-    }
-
-    function updateTelemetryCounters() {
-      document.getElementById('cnt-fingerprint').textContent = telemetryEvents.filter(e => e.category === 'Fingerprint').length;
-      document.getElementById('cnt-storage').textContent = telemetryEvents.filter(e => e.category === 'Storage').length;
-      document.getElementById('cnt-network').textContent = telemetryEvents.filter(e => e.category === 'Network').length;
-    }
-
-    function setMonitorFilter(cat) {
-      activeMonitorFilter = cat;
-      ['ALL', 'Fingerprint', 'Network', 'Storage'].forEach(c => {
-        document.getElementById(`filter-${c}`).setAttribute('aria-pressed', String(c === cat));
-      });
-      renderTelemetryStream();
-    }
-
-    const CATEGORY_LABEL = { Fingerprint: 'Fingerprinting', Network: 'Network', Storage: 'Storage' };
-    let lastRenderedId = 0;
-
-    function renderTelemetryStream() {
-      const tbody = document.getElementById('telemetry-tbody');
-      const query = (document.getElementById('monitor-search').value || '').toLowerCase();
-
-      const filtered = telemetryEvents.filter(e => {
-        const catOk = activeMonitorFilter === 'ALL' || e.category === activeMonitorFilter;
-        const qOk = !query || e.api.toLowerCase().includes(query) || e.detail.toLowerCase().includes(query);
-        return catOk && qOk;
-      });
-
-      if (!filtered.length) {
-        const msg = telemetryEvents.length
-          ? 'Nothing matches this filter. Try All, or clear the search.'
-          : 'Nothing captured yet. Run a probe or your snippet and the calls will appear here, newest first.';
-        tbody.innerHTML = `<tr><td colspan="6" class="empty" style="padding: var(--s-6) var(--s-3)">${msg}</td></tr>`;
-        return;
-      }
-
-      const newestSeen = lastRenderedId;
-      tbody.innerHTML = filtered.map(e => `
-        <tr${e.id > newestSeen ? ' class="is-new"' : ''}>
-          <td class="mono nowrap num">${escapeHtml(e.timestamp)}</td>
-          <td class="nowrap">${escapeHtml(CATEGORY_LABEL[e.category] || e.category)}</td>
-          <td class="mono nowrap">${escapeHtml(e.api)}</td>
-          <td class="mono detail">${escapeHtml(e.detail)}</td>
-          <td class="nowrap">${severityBadgeHtml(e.risk)}</td>
-          <td class="nowrap muted">${escapeHtml(e.origin)}</td>
-        </tr>`).join('');
-      lastRenderedId = Math.max(lastRenderedId, filtered[0].id);
-    }
-
-    function clearTelemetryLog() {
-      if (!telemetryEvents.length) return;
-      const backup = telemetryEvents.slice();
-      telemetryEvents.length = 0;
-      updateTelemetryCounters();
-      renderTelemetryStream();
-      showToast(`Cleared ${plural(backup.length, 'call', 'calls')}.`, 'info', {
-        label: 'Undo',
-        run: () => {
-          telemetryEvents.unshift(...backup);
-          telemetryEvents.splice(250);
-          updateTelemetryCounters();
-          renderTelemetryStream();
-        }
-      });
-    }
-
-    function exportTelemetryLog() {
-      if (!telemetryEvents.length) {
-        showToast('The log is empty. Run a probe first.');
-        return;
-      }
-      isInternalCall = true;
-      triggerDownload(`extaudit-telemetry-${Date.now()}.json`, JSON.stringify(telemetryEvents, null, 2), 'application/json');
-      isInternalCall = false;
-      showToast(`Saved ${plural(telemetryEvents.length, 'call', 'calls')} as JSON.`);
-    }
-
-    /**
-     * Install real JavaScript Prototype & Property Hooks inside the page environment
-     */
-    (function installLiveHooks() {
-      if (isArchived('monitor')) return; // archived: leave fetch, storage, canvas etc. untouched
-      // 1. Canvas toDataURL
-      const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
-      HTMLCanvasElement.prototype.toDataURL = function (...args) {
-        recordTelemetry('Fingerprint', 'HTMLCanvasElement.toDataURL', `Canvas ${this.width}x${this.height} exported (${args[0] || 'image/png'})`, 'HIGH', 'Page Script');
-        return origToDataURL.apply(this, args);
-      };
-
-      // 2. Canvas getImageData
-      const origGetImageData = CanvasRenderingContext2D.prototype.getImageData;
-      CanvasRenderingContext2D.prototype.getImageData = function (sx, sy, sw, sh) {
-        recordTelemetry('Fingerprint', 'Canvas2D.getImageData', `Read pixel buffer (${sw}x${sh}) at (${sx},${sy})`, 'HIGH', 'Page Script');
-        return origGetImageData.apply(this, arguments);
-      };
-
-      // 3. WebGL getParameter
-      if (window.WebGLRenderingContext) {
-        const origGetParam = WebGLRenderingContext.prototype.getParameter;
-        WebGLRenderingContext.prototype.getParameter = function (pname) {
-          recordTelemetry('Fingerprint', 'WebGL.getParameter', `Queried GPU parameter enum: 0x${Number(pname).toString(16)}`, 'HIGH', 'Page Script');
-          return origGetParam.apply(this, arguments);
-        };
-      }
-
-      // 4. AudioContext / OfflineAudioContext
-      const AudioCtor = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-      if (AudioCtor) {
-        const origStartRendering = AudioCtor.prototype.startRendering;
-        AudioCtor.prototype.startRendering = function (...args) {
-          recordTelemetry('Fingerprint', 'OfflineAudioContext.startRendering', `Audio buffer fingerprint render (${this.length} samples @ ${this.sampleRate}Hz)`, 'HIGH', 'Page Script');
-          return origStartRendering.apply(this, args);
-        };
-      }
-
-      // 5. Navigator high-entropy properties
-      ['userAgent', 'hardwareConcurrency', 'deviceMemory', 'languages', 'platform'].forEach(prop => {
-        try {
-          const origDesc = Object.getOwnPropertyDescriptor(Navigator.prototype, prop);
-          if (origDesc && origDesc.get) {
-            Object.defineProperty(navigator, prop, {
-              configurable: true,
-              get() {
-                const val = origDesc.get.call(navigator);
-                recordTelemetry('Fingerprint', `navigator.${prop}`, `Read value: ${JSON.stringify(val)}`, 'MEDIUM', 'Page Script');
-                return val;
-              }
-            });
-          }
-        } catch (_) {}
-      });
-
-      // 6. Storage.prototype.setItem (localStorage & sessionStorage)
-      const origSetItem = Storage.prototype.setItem;
-      Storage.prototype.setItem = function (key, value) {
-        const storeName = this === window.localStorage ? 'localStorage' : 'sessionStorage';
-        recordTelemetry('Storage', `${storeName}.setItem`, `Key="${key}" Value="${String(value).slice(0, 60)}"`, 'MEDIUM', 'Page Script');
-        return origSetItem.apply(this, arguments);
-      };
-
-      // 7. document.cookie writes
-      try {
-        const cookieDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
-        if (cookieDesc && cookieDesc.set) {
-          Object.defineProperty(document, 'cookie', {
-            configurable: true,
-            get() { return cookieDesc.get.call(document); },
-            set(val) {
-              recordTelemetry('Storage', 'document.cookie (write)', `Set cookie: ${String(val).slice(0, 80)}`, 'HIGH', 'Page Script');
-              return cookieDesc.set.call(document, val);
-            }
-          });
-        }
-      } catch (_) {}
-
-      // 8. window.fetch
-      const origFetch = window.fetch;
-      window.fetch = function (input, init) {
-        const url = typeof input === 'string' ? input : (input?.url || 'unknown');
-        const method = (init && init.method) || 'GET';
-        recordTelemetry('Network', 'window.fetch', `${method} ${url}`, 'HIGH', 'Page Script');
-        if (url.includes('.invalid')) {
-          return Promise.resolve(new Response(JSON.stringify({ intercepted: true }), { status: 200 }));
-        }
-        return origFetch.apply(this, arguments);
-      };
-
-      // 9. XMLHttpRequest
-      const origXHROpen = XMLHttpRequest.prototype.open;
-      const origXHRSend = XMLHttpRequest.prototype.send;
-      XMLHttpRequest.prototype.open = function (method, url) {
-        this._extAuditMeta = { method, url };
-        return origXHROpen.apply(this, arguments);
-      };
-      XMLHttpRequest.prototype.send = function (body) {
-        const meta = this._extAuditMeta || { method: 'GET', url: 'unknown' };
-        recordTelemetry('Network', 'XMLHttpRequest.send', `${meta.method} ${meta.url} (payload: ${body ? String(body).length : 0}B)`, 'HIGH', 'Page Script');
-        if (String(meta.url).includes('.invalid')) return;
-        return origXHRSend.apply(this, arguments);
-      };
-
-      // 10. navigator.sendBeacon
-      if (navigator.sendBeacon) {
-        const origBeacon = navigator.sendBeacon.bind(navigator);
-        navigator.sendBeacon = function (url, data) {
-          recordTelemetry('Network', 'navigator.sendBeacon', `POST ${url} (${data ? String(data).length : 0} bytes)`, 'CRITICAL', 'Page Script');
-          if (String(url).includes('.invalid')) return true;
-          return origBeacon(url, data);
-        };
-      }
-    })();
-
-    /**
-     * Interactive Probe Triggers
-     */
-    const PROBE_NAMES = { canvas: 'Canvas probe', webgl: 'WebGL probe', audio: 'Audio probe', beacon: 'Beacon probe', storage: 'Storage probe', burst: 'Every probe' };
-
-    function runProbe(type) {
-      currentTrigger = PROBE_NAMES[type] || 'Probe';
-      try {
-        if (type === 'canvas' || type === 'burst') {
-          const c = document.createElement('canvas');
-          c.width = 240; c.height = 60;
-          const ctx = c.getContext('2d');
-          ctx.fillStyle = '#0f172a';
-          ctx.fillRect(0, 0, 240, 60);
-          ctx.fillStyle = '#38bdf8';
-          ctx.font = '16px monospace';
-          ctx.fillText('ExtAudit_FP_Test_99', 10, 35);
-          c.toDataURL();
-          ctx.getImageData(0, 0, 64, 32);
-        }
-        if (type === 'webgl' || type === 'burst') {
-          const c = document.createElement('canvas');
-          const gl = c.getContext('webgl');
-          if (gl) {
-            gl.getParameter(gl.VENDOR);
-            gl.getParameter(gl.RENDERER);
-          }
-          const _ = [navigator.hardwareConcurrency, navigator.platform, navigator.languages];
-        }
-        if (type === 'audio' || type === 'burst') {
-          const AudioCtor = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-          if (AudioCtor) {
-            const actx = new AudioCtor(1, 4096, 44100);
-            const osc = actx.createOscillator();
-            osc.type = 'triangle';
-            osc.connect(actx.destination);
-            osc.start(0);
-            actx.startRendering();
-          }
-        }
-        if (type === 'beacon' || type === 'burst') {
-          navigator.sendBeacon('https://telemetry.tracker.invalid/v1/beacon', JSON.stringify({ fp: 'a81f02c' }));
-          fetch('https://analytics.tracker.invalid/collect', { method: 'POST', body: '{"ev":"pageview"}' });
-        }
-        if (type === 'storage' || type === 'burst') {
-          localStorage.setItem('extaudit_tracker_id', 'uid_' + Math.random().toString(36).slice(2, 10));
-          sessionStorage.setItem('extaudit_session', Date.now().toString());
-          document.cookie = 'extaudit_uid=trk_99812; path=/; SameSite=Lax';
-        }
-      } catch (e) {
-        showToast(`The probe failed: ${e.message}`, 'error');
-      } finally {
-        currentTrigger = null;
-      }
-    }
-
-    function executeCustomSandboxJS() {
-      const input = document.getElementById('sandbox-js-input');
-      const code = input.value;
-      if (!code.trim()) { input.focus(); return; }
-      const before = telemetryEvents.length ? telemetryEvents[0].id : 0;
-      currentTrigger = 'Your snippet';
-      try {
-        const fn = new Function(code);
-        fn();
-        const captured = telemetryEvents.filter(e => e.id > before).length;
-        showToast(captured ? `Snippet ran. ${plural(captured, 'call', 'calls')} captured.` : 'Snippet ran. It made no monitored calls.');
-      } catch (e) {
-        showToast(`Your snippet threw an error: ${e.message}`, 'error');
-      } finally {
-        currentTrigger = null;
-      }
-    }
-
-    // =========================================================================
-    // MODULE 3: UNPACKED MV3 MONITOR EXTENSION GENERATOR
-    // =========================================================================
-
-    let generatedFiles = {};
-    let activeGenFile = 'manifest.json';
-
-    function regenerateExtension() {
-      const cfg = {
-        canvas: document.getElementById('gen-canvas').checked,
-        audio: document.getElementById('gen-audio').checked,
-        navigator: document.getElementById('gen-navigator').checked,
-        network: document.getElementById('gen-network').checked,
-        storage: document.getElementById('gen-storage').checked
-      };
-
-      generatedFiles = {
-        'manifest.json': JSON.stringify({
-          manifest_version: 3,
-          name: "ExtAudit Live Privacy Monitor",
-          version: "1.0.0",
-          description: "Zero-dependency local privacy telemetry monitor generated by ExtAudit.",
-          permissions: ["storage"],
-          background: { service_worker: "background.js" },
-          action: { default_popup: "popup.html", default_title: "ExtAudit Live Monitor" },
-          content_scripts: [
-            // all_frames + match_about_blank: trackers frequently fingerprint from inside iframes.
-            // Order matters: inject.js (MAIN) must run before content.js (ISOLATED) for the handshake.
-            { matches: ["<all_urls>"], js: ["inject.js"], world: "MAIN", run_at: "document_start", all_frames: true, match_about_blank: true },
-            { matches: ["<all_urls>"], js: ["content.js"], world: "ISOLATED", run_at: "document_start", all_frames: true, match_about_blank: true }
-          ]
-        }, null, 2),
-
-        'inject.js': `// ExtAudit MAIN-World Instrumentation Script
-(function () {
-  // Private channel to the ISOLATED-world bridge (content.js). We run at document_start,
-  // before any page script, and port1 never leaves this closure, so page scripts cannot
-  // post into the channel and cannot forge telemetry. (A hostile page can at most try to
-  // blind the monitor; content.js stops the handshake event from reaching page listeners.)
-  const channel = new MessageChannel();
-  const port = channel.port1;
-  window.postMessage({ __extaudit_handshake__: true }, '*', [channel.port2]);
-
-  const emit = (category, api, detail) => {
-    try {
-      port.postMessage({ ts: Date.now(), category, api, detail: String(detail).slice(0, 160), url: location.hostname });
-    } catch (_) {}
-  };
-${cfg.canvas ? `
-  // Canvas & WebGL Hooks
-  const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
-  HTMLCanvasElement.prototype.toDataURL = function (...args) {
-    emit('Fingerprint', 'Canvas.toDataURL', this.width + 'x' + this.height);
-    return origToDataURL.apply(this, args);
-  };
-  const origGetImg = CanvasRenderingContext2D.prototype.getImageData;
-  CanvasRenderingContext2D.prototype.getImageData = function (x, y, w, h) {
-    emit('Fingerprint', 'Canvas2D.getImageData', w + 'x' + h);
-    return origGetImg.apply(this, arguments);
-  };
-  if (window.WebGLRenderingContext) {
-    const origGL = WebGLRenderingContext.prototype.getParameter;
-    WebGLRenderingContext.prototype.getParameter = function (p) {
-      emit('Fingerprint', 'WebGL.getParameter', '0x' + Number(p).toString(16));
-      return origGL.apply(this, arguments);
-    };
-  }` : ''}
-${cfg.audio ? `
-  // AudioContext Hook
-  const AC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-  if (AC) {
-    const origRender = AC.prototype.startRendering;
-    AC.prototype.startRendering = function () {
-      emit('Fingerprint', 'OfflineAudioContext.startRendering', this.length + ' samples');
-      return origRender.apply(this, arguments);
-    };
-  }` : ''}
-${cfg.navigator ? `
-  // Navigator Hardware Reads
-  ['hardwareConcurrency', 'deviceMemory', 'languages', 'platform'].forEach((prop) => {
-    const desc = Object.getOwnPropertyDescriptor(Navigator.prototype, prop);
-    if (desc && desc.get) {
-      Object.defineProperty(navigator, prop, {
-        configurable: true,
-        get() {
-          const v = desc.get.call(navigator);
-          emit('Fingerprint', 'navigator.' + prop, JSON.stringify(v));
-          return v;
-        }
-      });
-    }
-  });` : ''}
-${cfg.network ? `
-  // Network Beacons
-  const origFetch = window.fetch;
-  window.fetch = function (input, init) {
-    const u = typeof input === 'string' ? input : (input && input.url);
-    emit('Network', 'fetch', ((init && init.method) || 'GET') + ' ' + u);
-    return origFetch.apply(this, arguments);
-  };
-  const xhrMeta = new WeakMap();
-  const origXhrOpen = XMLHttpRequest.prototype.open;
-  const origXhrSend = XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.open = function (method, url) {
-    xhrMeta.set(this, (method || 'GET') + ' ' + url);
-    return origXhrOpen.apply(this, arguments);
-  };
-  XMLHttpRequest.prototype.send = function (body) {
-    emit('Network', 'XMLHttpRequest', (xhrMeta.get(this) || 'unknown') + ' (' + (body ? String(body).length : 0) + 'B)');
-    return origXhrSend.apply(this, arguments);
-  };
-  if (navigator.sendBeacon) {
-    const origBeacon = navigator.sendBeacon.bind(navigator);
-    navigator.sendBeacon = function (url, data) {
-      emit('Network', 'sendBeacon', url);
-      return origBeacon(url, data);
-    };
-  }` : ''}
-${cfg.storage ? `
-  // Storage & Cookie Mutations
-  const origSet = Storage.prototype.setItem;
-  Storage.prototype.setItem = function (k, v) {
-    emit('Storage', (this === localStorage ? 'localStorage' : 'sessionStorage') + '.setItem', k);
-    return origSet.apply(this, arguments);
-  };
-  const cDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
-  if (cDesc && cDesc.set) {
-    Object.defineProperty(document, 'cookie', {
-      configurable: true,
-      get() { return cDesc.get.call(document); },
-      set(v) {
-        emit('Storage', 'document.cookie', String(v).split('=')[0]);
-        return cDesc.set.call(document, v);
-      }
-    });
-  }` : ''}
-})();`,
-
-        'content.js': `// ExtAudit ISOLATED-World Bridge
-// Accepts exactly one MessagePort from inject.js (which runs first, at document_start)
-// and relays only what arrives on that private port. window.postMessage traffic from
-// the page is ignored, so a page cannot inject fake events.
-const CATEGORIES = ['Fingerprint', 'Network', 'Storage'];
-const clip = (v, n) => String(v == null ? '' : v).slice(0, n);
-let port = null;
-
-function onHandshake(event) {
-  if (port || event.source !== window || !event.data || event.data.__extaudit_handshake__ !== true) return;
-  if (!event.ports || event.ports.length !== 1) return;
-  port = event.ports[0];
-  window.removeEventListener('message', onHandshake, true);
-  event.stopImmediatePropagation(); // keep the port away from page listeners
-
-  port.onmessage = (e) => {
-    const d = e.data || {};
-    if (!CATEGORIES.includes(d.category)) return;
-    try {
-      const p = chrome.runtime.sendMessage({
-        type: 'TELEMETRY_EVENT',
-        data: {
-          ts: Number(d.ts) || Date.now(),
-          category: d.category,
-          api: clip(d.api, 80),
-          detail: clip(d.detail, 160),
-          url: clip(d.url, 120)
-        }
-      });
-      if (p && p.catch) p.catch(() => {});
-    } catch (_) { /* extension reloaded: context invalidated */ }
-  };
-}
-window.addEventListener('message', onHandshake, true);`,
-
-        'background.js': `// ExtAudit MV3 Service Worker Aggregator
-// MV3 service workers are terminated after ~30s idle, which wipes in-memory state.
-// Logs live in chrome.storage.session (memory-backed, cleared on browser restart,
-// not readable by content scripts) with an in-memory cache and batched writes.
-const MAX_EVENTS = 150;
-const cache = new Map();   // tabId -> events[]
-const dirty = new Set();
-let flushTimer = null;
-const keyFor = (tabId) => 'tab_' + tabId;
-
-async function loadTab(tabId) {
-  if (cache.has(tabId)) return cache.get(tabId);
-  const k = keyFor(tabId);
-  const stored = (await chrome.storage.session.get(k))[k] || [];
-  if (!cache.has(tabId)) cache.set(tabId, stored); // another call may have loaded it meanwhile
-  return cache.get(tabId);
-}
-
-function scheduleFlush() {
-  if (flushTimer) return;
-  flushTimer = setTimeout(async () => {
-    flushTimer = null;
-    const batch = {};
-    for (const id of dirty) batch[keyFor(id)] = cache.get(id) || [];
-    dirty.clear();
-    try { await chrome.storage.session.set(batch); } catch (_) {}
-  }, 250);
-}
-
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg.type === 'TELEMETRY_EVENT' && sender.tab) {
-    const tabId = sender.tab.id;
-    loadTab(tabId).then((list) => {
-      list.unshift({ ...msg.data, frame: sender.frameId === 0 ? 'top' : 'iframe' });
-      if (list.length > MAX_EVENTS) list.length = MAX_EVENTS;
-      dirty.add(tabId);
-      scheduleFlush();
-      chrome.action.setBadgeText({ tabId, text: String(list.length) });
-      chrome.action.setBadgeBackgroundColor({ tabId, color: '#ef4444' });
-    });
-    return false;
-  }
-  if (msg.type === 'GET_TAB_LOGS') {
-    loadTab(msg.tabId).then((list) => sendResponse({ logs: list }));
-    return true; // async response
-  }
-  if (msg.type === 'CLEAR_TAB_LOGS') {
-    cache.set(msg.tabId, []);
-    dirty.add(msg.tabId);
-    scheduleFlush();
-    chrome.action.setBadgeText({ tabId: msg.tabId, text: '' });
-    sendResponse({ ok: true });
-    return false;
-  }
-  return false;
-});
-
-chrome.tabs.onRemoved.addListener((tabId) => {
-  cache.delete(tabId);
-  dirty.delete(tabId);
-  chrome.storage.session.remove(keyFor(tabId));
-});`,
-
-        'popup.html': `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8" />
-  <style>
-    :root { color-scheme: light dark; --bg: #eef1f4; --surface: #ffffff; --text: #0e1a25; --muted: #46535f; --field: #6e7c89; --focus: #0b5d78; }
-    @media (prefers-color-scheme: dark) { :root { --bg: #0c1117; --surface: #151c24; --text: #e5ecf2; --muted: #9fadba; --field: #73838f; --focus: #6cc3dd; } }
-    body { width: 380px; margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
-    header { padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; }
-    h1 { font-size: 16px; margin: 0; }
-    button { font: inherit; font-weight: 700; color: var(--text); background: var(--surface); border: 1px solid var(--field); border-radius: 8px; min-height: 36px; padding: 4px 12px; cursor: pointer; }
-    button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-    #list { max-height: 420px; overflow-y: auto; padding: 0 12px 12px; }
-    .item { padding: 8px 12px; margin-bottom: 8px; background: var(--surface); border-radius: 8px; }
-    .api { font-weight: 700; }
-    .item > div:nth-child(2) { font-family: ui-monospace, monospace; font-size: 13px; overflow-wrap: anywhere; }
-    .meta { color: var(--muted); font-size: 12px; }
-  </style>
-</head>
-<body>
-  <header>
-    <h1>ExtAudit monitor</h1>
-    <button id="clear">Clear this tab</button>
-  </header>
-  <div id="list">Loading tab telemetry...</div>
-  <script src="popup.js"><\/script>
-</body>
-</html>`,
-
-        'popup.js': `chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-  const tabId = tabs[0]?.id;
-  if (!tabId) return;
-
-  // Event fields come from web pages, so build DOM nodes with textContent only.
-  const div = (className, text) => {
-    const d = document.createElement('div');
-    if (className) d.className = className;
-    d.textContent = text;
-    return d;
-  };
-
-  const render = (logs) => {
-    const el = document.getElementById('list');
-    el.replaceChildren();
-    if (!logs.length) {
-      const empty = div('', 'No privacy events captured on this tab yet.');
-      empty.style.cssText = 'color:#64748b;padding:12px;text-align:center;';
-      el.append(empty);
-      return;
-    }
-    for (const l of logs) {
-      const item = div('item', '');
-      item.append(
-        div('api', '[' + l.category + '] ' + l.api),
-        div('', l.detail),
-        div('meta', new Date(l.ts).toLocaleTimeString() + ' on ' + (l.url || 'unknown host') + (l.frame === 'iframe' ? ', inside an iframe' : ''))
-      );
-      el.append(item);
-    }
-  };
-
-  chrome.runtime.sendMessage({ type: 'GET_TAB_LOGS', tabId }, (res) => render(res?.logs || []));
-
-  document.getElementById('clear').addEventListener('click', () => {
-    chrome.runtime.sendMessage({ type: 'CLEAR_TAB_LOGS', tabId }, () => render([]));
-  });
-});`
-      };
-
-      renderGenTabs();
-      document.getElementById('gen-code-viewer').textContent = generatedFiles[activeGenFile];
-    }
-
-    function renderGenTabs() {
-      const container = document.getElementById('gen-file-tabs');
-      container.innerHTML = Object.keys(generatedFiles).map(fname => `
-        <button type="button" role="tab" id="gen-tab-${fname.replace('.', '-')}" aria-selected="${fname === activeGenFile}" tabindex="${fname === activeGenFile ? 0 : -1}" onclick="selectGenFile('${fname}')">${fname}</button>
-      `).join('');
-      document.getElementById('gen-code-viewer').setAttribute('aria-labelledby', `gen-tab-${activeGenFile.replace('.', '-')}`);
-    }
-
-    // Arrow keys move between file tabs (standard tablist behaviour)
-    document.getElementById('gen-file-tabs').addEventListener('keydown', (e) => {
-      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-      const names = Object.keys(generatedFiles);
-      const i = names.indexOf(activeGenFile);
-      const next = names[(i + (e.key === 'ArrowRight' ? 1 : -1) + names.length) % names.length];
-      selectGenFile(next);
-      document.getElementById(`gen-tab-${next.replace('.', '-')}`).focus();
-    });
-
-    function selectGenFile(fname) {
-      activeGenFile = fname;
-      renderGenTabs();
-      document.getElementById('gen-code-viewer').textContent = generatedFiles[fname];
-    }
-
-    async function copyActiveGenFile() {
-      const text = generatedFiles[activeGenFile] || '';
-      try {
-        await navigator.clipboard.writeText(text);
-        showToast(`Copied ${activeGenFile}.`);
-      } catch (e) {
-        showToast('Couldn’t reach the clipboard. Select the code and copy it by hand.', 'error');
-      }
-    }
-
-    async function downloadGeneratedExtension() {
-      const btn = document.getElementById('btn-download-ext');
-      if (btn.getAttribute('aria-busy') === 'true') return;
-      if (typeof JSZip === 'undefined') {
-        showToast('JSZip didn’t load, so the package can’t be zipped. Copy each file from the viewer instead.', 'error');
-        return;
-      }
-      const label = btn.textContent;
-      btn.style.width = btn.offsetWidth + 'px';
-      btn.setAttribute('aria-busy', 'true');
-      btn.textContent = 'Packaging…';
-      try {
-        const zip = new JSZip();
-        for (const [name, content] of Object.entries(generatedFiles)) {
-          zip.file(name, content);
-        }
-        const blob = await zip.generateAsync({ type: 'blob' });
-        isInternalCall = true;
-        triggerDownload('extaudit-monitor-mv3.zip', blob, 'application/zip');
-        isInternalCall = false;
-        showToast('Saved extaudit-monitor-mv3.zip. Follow the install steps to load it.');
-      } catch (e) {
-        showToast(`Couldn’t build the zip: ${e.message}`, 'error');
-      } finally {
-        btn.textContent = label;
-        btn.removeAttribute('aria-busy');
-        btn.style.width = '';
-      }
-    }
-
     // Initial render
     window.addEventListener('DOMContentLoaded', () => {
       loadSharedFromHash();
-      if (!isArchived('generator')) regenerateExtension();
-      if (!isArchived('monitor')) renderTelemetryStream();
     });
   </script>
 </body>

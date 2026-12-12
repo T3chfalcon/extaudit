@@ -3,6 +3,7 @@
 See what a browser extension can do with your data before you install it.
 
 **Live:** [extaudit.vercel.app](https://extaudit.vercel.app)
+**Code:** [github.com/T3chfalcon/extaudit](https://github.com/T3chfalcon/extaudit)
 
 ExtAudit runs in your browser. The files you check are never uploaded. It is one HTML file, so you can also open `index.html` on your own computer.
 
@@ -13,7 +14,7 @@ ExtAudit runs in your browser. The files you check are never uploaded. It is one
    - paste a store link, or
    - paste the manifest and scripts.
 2. Read the report.
-3. Save it as PDF, Markdown or JSON, or copy a share link.
+3. Save it as PDF, Markdown or JSON, or copy a summary and share link.
 
 **Store links.** Firefox links download straight into the page, and the file is checked against the hash the store publishes. Chrome and Edge stores block this, so ExtAudit gives you a one-line command to save the file, then you drop it in.
 
@@ -24,8 +25,8 @@ ExtAudit runs in your browser. The files you check are never uploaded. It is one
 - **Their words against their code.** Paste the privacy policy and ExtAudit checks promises like "we don't collect your browsing history" against the code. Firefox listings fill this in for you.
 - **Permissions**, scored by risk.
 - **Attack surface**, such as a weak content security policy or any website being able to message the extension.
-- **Servers it contacts**, with known trackers marked.
-- **Code findings**, each with the file, line and the code around it. Minified code is reformatted so you can read it.
+- **Servers it contacts**, with known trackers marked. Links in code comments, documentation links and reserved test names are set aside, not counted.
+- **Code findings**, each with the file, line and the code around it. Minified code is reformatted so you can read it. ExtAudit works out where each file runs (inside web pages, in the background or in the extension's own pages), and judges it on that.
 - **Hidden secrets.** Base64 strings are decoded, so passwords, hidden links and keys show up plainly.
 - **Store details** for Firefox links: developer, users, rating and last update.
 
@@ -35,9 +36,11 @@ VPN or proxy, password manager, privacy protection and tracker blocker, security
 
 These profiles were checked against the permissions of the 200 most-used Firefox add-ons.
 
-## Share links
+## Sharing
 
-A share link holds the report summary inside the link itself, after the `#`. Browsers never send that part to a server, so the report is not stored anywhere. Anyone with the link can read it. Decoded secrets are left out.
+**Copy summary for a post** gives you a few plain sentences about what was found, followed by the link.
+
+The share link holds a short summary of the report inside the link itself, after the `#`. Browsers never send that part to a server, so the report is not stored anywhere. Anyone with the link can open the summary. Code, file contents and secrets are left out.
 
 ## Privacy
 
@@ -50,9 +53,7 @@ A share link holds the report summary inside the link itself, after the `#`. Bro
 
 ExtAudit reads code patterns, not intent. A finding shows what the code **can** do, not proof that it does. A clean report means none of these patterns were found. It is not a guarantee of safety. Code downloaded after install, or built at run time, can slip past it.
 
-## Archived tools
-
-The live API monitor and the monitor-extension builder are hidden for now. Their code is still in `index.html`. To bring one back, remove `monitor` or `generator` from `ARCHIVED_MODULES` near the top of the script.
+When the pieces of a risky combination only appear in separate files, ExtAudit lists it as weak evidence and does not score it.
 
 ## Credits
 
