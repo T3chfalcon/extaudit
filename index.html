@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ExtAudit: static audit</title>
-  <meta name="description" content="Audit a browser extension’s permissions, endpoints and code on your own device before you install it. Nothing is uploaded." />
+  <meta name="description" content="See what a browser extension can do with your data before you install it. Checks permissions, code and privacy promises in your browser. Nothing is uploaded." />
   <meta name="theme-color" content="#eef1f4" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0c1117" media="(prefers-color-scheme: dark)" />
   <!-- Apply the saved theme before first paint so the page never flashes the wrong one -->
@@ -16,7 +16,7 @@
     })();
   </script>
   <meta property="og:title" content="ExtAudit" />
-  <meta property="og:description" content="Find out what a browser extension can read before you install it. Runs on your device; nothing is uploaded." />
+  <meta property="og:description" content="See what a browser extension can do with your data before you install it. Runs in your browser. Nothing is uploaded." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230e1a25'/%3E%3Crect x='7' y='9' width='18' height='4' fill='%23fff'/%3E%3Crect x='7' y='15' width='11' height='4' fill='%236cc3dd'/%3E%3Crect x='7' y='21' width='15' height='4' fill='%23fff'/%3E%3C/svg%3E" />
 
   <!-- JSZip: the page's only network request. Pinned + Subresource Integrity, so the browser
@@ -305,6 +305,24 @@
     .verdict-can { background: var(--danger); color: var(--surface); }
     .verdict-unseen { background: var(--inset); color: var(--text); }
 
+    /* ---------------------------------------------------------------- small screens
+       Grid and flex children default to min-width: auto, so one long word, URL or
+       dropdown option would widen the column past the screen. Let them shrink. */
+    .verdict > *, .verdict-text, .tally > div, .finding-head > *, .section-head > *, .row > * { min-width: 0; }
+    .finding-title, .tally dt, .where, .cap-files, .store-context, .purpose-summary { overflow-wrap: anywhere; }
+    @media (max-width: 480px) {
+      .panel { padding: var(--s-4); border-radius: var(--r-2); }
+      .module > * + * { margin-top: var(--s-6); }
+      main { padding-block: var(--s-6) var(--s-8); }
+      .masthead-row { gap: var(--s-2); }
+      .export { grid-template-columns: 1fr; }
+      .gauge { width: 112px; height: 112px; }
+      .tally dd { font-size: 1.25rem; }
+      .section-head h2 { font-size: 1.25rem; }
+      .claim-quote { font-size: 1rem; }
+      .store-row .btn, .policy-form .btn { width: 100%; }
+    }
+
     /* ---------------------------------------------------------------- severity */
     .sev { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--fs-caption); font-weight: 700; white-space: nowrap; padding: 2px var(--s-2); border-radius: var(--r-1); }
     .pips { display: inline-flex; gap: 2px; }
@@ -363,6 +381,7 @@
     .purpose-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); margin-top: var(--s-3); }
     .purpose-row label { font-weight: 700; font-size: var(--fs-small); }
     .purpose-row select {
+      flex: 1 1 14rem; min-width: 0; max-width: 100%;
       min-height: 44px; padding: var(--s-2) var(--s-3); font: inherit; font-size: var(--fs-small);
       color: var(--text); background: var(--bg); border: 1px solid var(--line-field); border-radius: var(--r-2); cursor: pointer;
     }
@@ -1688,104 +1707,292 @@ async function sendPrompt(text) {
 
     const PURPOSE_PROFILES = {
       vpn: {
-        label: 'VPN or proxy', article: 'a', short: "VPN",
-        keywords: /\b(vpn|proxy|unblock\w*|ip changer|hide (?:my )?ip|geo-?unblock)\b/i,
+        label: 'VPN or proxy', article: 'a', short: 'VPN',
+        keywords: /\b(vpn|proxy|proxies|unblock\w*|ip changer|hide (?:my )?ip|geo-?unblock|change (?:your )?location)\b/i,
         permHints: ['proxy'],
-        why: "A VPN needs proxy settings to route traffic and request listeners on all sites to answer proxy sign-in prompts. It has no need for page content, typed input or shopping data.",
-        perms: ['proxy', 'webRequest', 'webRequestBlocking', 'webRequestAuthProvider', 'privacy', 'storage', 'alarms', 'notifications', ...BROAD_HOSTS],
-        indicators: ['Sets a proxy', 'Traffic listener (webRequest)', ...NETWORK],
+        why: 'A VPN needs proxy settings to route traffic and request listeners on all sites to answer proxy sign-in prompts. It has no need for page content, typed input or shopping data.',
+        perms: ['proxy', 'webRequest', 'webRequestBlocking', 'webRequestAuthProvider', 'privacy', 'storage', 'alarms', 'notifications', 'tabs', 'scripting', 'webNavigation', ...BROAD_HOSTS],
+        indicators: ['Sets a proxy', 'Traffic listener (webRequest)', 'tabs.query', ...NETWORK],
         caps: {}
       },
       password: {
-        label: 'password manager', article: 'a', short: "password manager",
-        keywords: /\b(password\w*|passkeys?|vault|autofill|credentials?|authenticator|2fa|logins?)\b/i,
-        permHints: ['nativeMessaging'],
-        why: "A password manager reads login forms and password fields on every site to fill them, and syncs its vault to its own servers.",
-        perms: ['activeTab', 'scripting', 'tabs', 'storage', 'unlimitedStorage', 'clipboardWrite', 'clipboardRead', 'contextMenus', 'idle', 'alarms', 'notifications', 'nativeMessaging', 'privacy', 'webRequest', 'webRequestAuthProvider', 'webNavigation', 'offscreen', ...BROAD_HOSTS],
+        label: 'password manager', article: 'a', short: 'password manager',
+        keywords: /\b(password (?:manager|vault|generator|keeper)|passwords|passkeys?|vault|autofill|authenticator|2fa|one-time codes?|single sign-on|sso)\b/i,
+        permHints: [],
+        why: 'A password manager reads login forms and password fields on every site to fill them, and syncs its vault to its own servers.',
+        perms: ['activeTab', 'scripting', 'tabs', 'storage', 'unlimitedStorage', 'clipboardWrite', 'clipboardRead', 'contextMenus', 'idle', 'alarms', 'notifications', 'nativeMessaging', 'privacy', 'webRequest', 'webRequestBlocking', 'webRequestAuthProvider', 'webNavigation', 'offscreen', 'identity', 'downloads', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'file:///*', ...BROAD_HOSTS],
         indicators: ['Password field access', 'Form submit interception', 'Keystroke listener', 'Clipboard read', 'Injects scripts into tabs', 'tabs.query', 'Navigation listener', 'Traffic listener (webRequest)', ...NETWORK],
         caps: {
-          input: { uses: "Reads password fields and forms to fill and save logins.", check: "The vault syncs only to its own domain and is encrypted before it leaves the browser." },
-          harvest: { uses: "Watches tabs and injects autofill scripts into login pages.", check: "Page content beyond the login fields is not sent anywhere." },
-          activity: { uses: "Tracks navigation to match saved logins to the site you are on.", check: "Visited URLs stay on the device and are not reported." }
+          input: { uses: 'Reads password fields and forms to fill and save logins.', check: 'The vault syncs only to its own domain and is encrypted before it leaves the browser.' },
+          harvest: { uses: 'Watches tabs and injects autofill scripts into login pages.', check: 'Page content beyond the login fields is not sent anywhere.' },
+          activity: { uses: 'Tracks navigation to match saved logins to the site you are on.', check: 'Visited URLs stay on the device and are not reported.' }
+        }
+      },
+      tracker: {
+        label: 'tracker blocker or privacy protection tool', article: 'a', short: 'privacy protection',
+        keywords: /\b(anti-?track\w*|trackers?|tracking protection|stop (?:companies )?(?:from )?(?:spying|tracking)|spying on you|privacy (?:protect\w*|guard\w*|shield|essentials)|surveillance|containers?|isolat\w* (?:sites|cookies|tabs)|decentrali[sz]\w*|cdn|(?:against|block\w*|prevent\w*|stop\w*|remov\w*|from) tracking|tracking (?:elements|parameters|links|you)|(?:being|getting) tracked)\b/i,
+        permHints: ['privacy', 'contextualIdentities'],
+        why: 'A tracker blocker inspects every request to stop trackers, adjusts privacy settings and cookies, and may run small scripts in pages to break tracking.',
+        perms: ['webRequest', 'webRequestBlocking', 'declarativeNetRequest', 'declarativeNetRequestFeedback', 'declarativeNetRequestWithHostAccess', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'privacy', 'cookies', 'contentSettings', 'browsingData', 'alarms', 'contextMenus', 'idle', ...BROAD_HOSTS],
+        indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Remote-updated network rules', 'tabs.query', 'cookies.getAll', 'cookies.get', 'Clears browsing data', ...NETWORK],
+        caps: {
+          activity: { uses: 'Inspects requests to spot and block trackers.', check: 'It sends no record of the pages you visit; outbound calls are tracker-list updates.' },
+          harvest: { uses: 'Runs scripts in pages to block tracking techniques.', check: 'Page content is not sent out.' },
+          session: { uses: 'Reads and removes tracking cookies.', check: 'Cookie values are never sent anywhere.' },
+          remote: { uses: 'Downloads updated tracker lists.', check: 'The downloads are lists and rules, not code that gets executed.' }
+        }
+      },
+      security: {
+        label: 'security or script-blocking tool', article: 'a', short: 'security tool',
+        keywords: /\b(malware|malicious|phishing|scams?|fraud|harmful (?:sites|websites|addresses)|safe browsing|antivirus|threats?|security suite|script blocker|block (?:scripts|javascript)|javascript (?:blocker|toggle|switch)|protection|safe web|browser (?:safety|guard)|security)\b/i,
+        permHints: ['nativeMessaging'],
+        why: 'A security tool checks the sites you visit and the requests they make against threat lists, and may block scripts before they run.',
+        perms: ['webRequest', 'webRequestBlocking', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'contentSettings', 'nativeMessaging', 'notifications', 'contextMenus', 'alarms', 'cookies', ...BROAD_HOSTS],
+        indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Remote-updated network rules', 'tabs.query', ...NETWORK],
+        caps: {
+          activity: { uses: 'Checks the sites you visit against a threat list.', check: 'Whether full URLs go to its servers. Many safe-browsing tools send them; the privacy policy should say so.' },
+          harvest: { uses: 'Runs scripts in pages to block threats or scripts.', check: 'Page content is not sent out.' },
+          remote: { uses: 'Downloads updated threat lists.', check: 'The downloads are lists and rules, not code that gets executed.' }
         }
       },
       adblock: {
-        label: 'ad or tracker blocker', article: 'an', short: "ad blocker",
-        keywords: /\b(ad-?\s?block\w*|ads? (?:remover|free|skip\w*)|content (?:blocker|filter)|tracker blocker|anti-?track\w*|block (?:ads|trackers))\b/i,
-        permHints: ['declarativeNetRequest'],
-        why: "An ad blocker sees every request to decide what to block, runs small scripts in pages to hide elements, and downloads filter lists.",
-        perms: ['declarativeNetRequest', 'declarativeNetRequestFeedback', 'declarativeNetRequestWithHostAccess', 'webRequest', 'webRequestBlocking', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'contextMenus', 'alarms', 'privacy', ...BROAD_HOSTS],
+        label: 'ad blocker', article: 'an', short: 'ad blocker',
+        keywords: /\b(ad-?\s?block\w*|\w+block|ads? (?:remover|free|skip\w*)|block\w* (?:ads|pop-?ups|annoyances)|content (?:blocker|filter)|wide-spectrum|pop-?up block\w*|filter lists?)\b/i,
+        permHints: ['declarativeNetRequest', 'webRequestBlocking'],
+        why: 'An ad blocker sees every request to decide what to block, runs small scripts in pages to hide elements, and downloads filter lists.',
+        perms: ['declarativeNetRequest', 'declarativeNetRequestFeedback', 'declarativeNetRequestWithHostAccess', 'webRequest', 'webRequestBlocking', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'contextMenus', 'alarms', 'privacy', 'cookies', 'file:///*', ...BROAD_HOSTS],
         indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Remote-updated network rules', 'tabs.query', ...NETWORK],
         caps: {
-          activity: { uses: "Inspects requests to decide what to block.", check: "Outbound calls are filter-list downloads, not the URLs you visit." },
-          harvest: { uses: "Runs scripts in pages to hide ads and repair layouts.", check: "Page content is not sent out." },
-          remote: { uses: "Downloads updated filter lists.", check: "The downloads are blocking rules, not code that gets executed." }
+          activity: { uses: 'Inspects requests to decide what to block.', check: 'Outbound calls are filter-list downloads, not the URLs you visit.' },
+          harvest: { uses: 'Runs scripts in pages to hide ads and repair layouts.', check: 'Page content is not sent out.' },
+          remote: { uses: 'Downloads updated filter lists.', check: 'The downloads are blocking rules, not code that gets executed.' }
+        }
+      },
+      cookies: {
+        label: 'cookie, consent or data-cleaning tool', article: 'a', short: 'cookie tool',
+        keywords: /\b(cookies? (?:warnings?|banners?|notices?|notifications?|consent|pop-?ups?|manager|cleaner|editor|auto-?delete|deleter)|consent (?:forms?|banners?|pop-?ups?|manager)|gdpr|cookie\w*|clear (?:the )?(?:cache|browsing data|history|cookies))\b/i,
+        permHints: ['cookies', 'browsingData'],
+        why: 'A cookie tool reads and deletes cookies or browsing data, or runs scripts on pages to answer or hide consent banners.',
+        perms: ['cookies', 'browsingData', 'tabs', 'activeTab', 'storage', 'scripting', 'webNavigation', 'webRequest', 'webRequestBlocking', 'contextMenus', 'alarms', 'notifications', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', ...BROAD_HOSTS],
+        indicators: ['cookies.getAll', 'cookies.get', 'document.cookie read', 'Clears browsing data', 'Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
+        caps: {
+          session: { uses: 'Reads cookies to delete them or record your consent choices.', check: 'Cookie values are never sent anywhere.' },
+          harvest: { uses: 'Runs scripts on pages to answer or hide consent banners.', check: 'Page content is not sent out.' }
+        }
+      },
+      spoofer: {
+        label: 'user-agent or fingerprint spoofer', article: 'a', short: 'spoofer',
+        keywords: /\b(user-?\s?agent|spoof\w*|fingerprint\w*|canvas (?:blocker|defender|protect\w*)|webrtc|pretend to be|mask\w*|impersonat\w*)\b/i,
+        permHints: [],
+        why: 'A spoofer changes what websites learn about your browser, by rewriting request headers and overriding browser APIs inside pages.',
+        perms: ['declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'webRequest', 'webRequestBlocking', 'privacy', 'scripting', 'storage', 'tabs', 'contextMenus', ...BROAD_HOSTS],
+        indicators: ['Traffic listener (webRequest)', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Fingerprinting API', ...NETWORK],
+        caps: {
+          harvest: { uses: 'Runs code in pages to override fingerprinting APIs.', check: 'Page content is not sent out.' },
+          activity: { uses: 'Rewrites headers on outgoing requests.', check: 'It sends no record of the pages you visit.' }
+        }
+      },
+      devtools: {
+        label: 'developer tool or userscript manager', article: 'a', short: 'developer tool',
+        keywords: /\b(devtools?|developers?|debug\w*|react|vue(?:\.js)?|redux|angular|svelte|inspect\w*|json|cookie[- ]editor|technolog(?:y|ies)|colou?r picker|eyedropper|user ?scripts?|userscript manager|headers?|cors|web developer|api client|regex)\b/i,
+        permHints: ['debugger', 'userScripts'],
+        why: 'A developer tool inspects pages, requests, cookies or app state on any site, and a userscript manager runs scripts you install. Both need broad access by design.',
+        perms: ['debugger', 'userScripts', 'scripting', 'tabs', 'storage', 'unlimitedStorage', 'cookies', 'webRequest', 'webRequestBlocking', 'declarativeNetRequest', 'declarativeNetRequestFeedback', 'declarativeNetRequestWithHostAccess', 'webNavigation', 'browsingData', 'downloads', 'clipboardWrite', 'contextMenus', 'notifications', 'management', ...BROAD_HOSTS],
+        indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'Traffic listener (webRequest)', 'Navigation listener', 'tabs.query', 'cookies.getAll', 'cookies.get', 'document.cookie read', 'eval()', 'new Function()', 'Remote script import', ...NETWORK],
+        caps: {
+          harvest: { uses: 'Inspects pages and runs code in them for debugging.', check: 'Page data stays in your browser.' },
+          activity: { uses: 'Watches requests so you can inspect them.', check: 'Captured requests are not sent anywhere.' },
+          session: { uses: 'Reads cookies so you can view and edit them.', check: 'Cookie values are never sent anywhere.' },
+          remote: { uses: 'Runs scripts or code you load yourself.', check: 'It runs only scripts you chose, and updates them only from where you installed them.' }
+        }
+      },
+      wallet: {
+        label: 'crypto wallet', article: 'a', short: 'crypto wallet',
+        keywords: /\b(wallets?|crypto\w*|ethereum|web3|bitcoin|solana|nfts?|defi|blockchain|tokens? swap)\b/i,
+        permHints: [],
+        why: 'A crypto wallet injects a provider into web pages so sites can ask it to sign transactions, and talks to blockchain services.',
+        perms: ['storage', 'unlimitedStorage', 'tabs', 'activeTab', 'scripting', 'notifications', 'alarms', 'clipboardWrite', 'clipboardRead', 'offscreen', 'sidePanel', 'identity', 'webRequest', 'webRequestBlocking', 'cookies', 'file:///*', ...BROAD_HOSTS],
+        indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', 'Clipboard read', ...NETWORK],
+        caps: {
+          harvest: { uses: 'Injects a wallet provider into pages so sites can request signatures.', check: 'Keys and seed phrases never leave the extension, and it asks before every signature.' },
+          activity: { uses: 'Knows which site you are on to show whether it is connected.', check: 'It doesn’t report the sites you visit to its servers.' }
         }
       },
       shopping: {
-        label: 'shopping, coupon or price tool', article: 'a', short: "shopping tool",
-        keywords: /\b(coupons?|cash\s?back|deals?|price (?:tracker|compar\w*|drop\w*|alerts?|history)|shopping|rewards?|promo codes?|discounts?)\b/i,
+        label: 'shopping, coupon or price tool', article: 'a', short: 'shopping tool',
+        keywords: /\b(coupons?|cash\s?back|deals?|price (?:tracker|compar\w*|drop\w*|alerts?|history|checker)|shopping|rewards?|promo codes?|discounts?|lowest prices?|store prices?)\b/i,
         permHints: [],
-        why: "A shopping or coupon tool reads product and checkout pages to find prices and codes, and needs to know which store you are on.",
+        why: 'A shopping or coupon tool reads product and checkout pages to find prices and codes, and needs to know which store you are on.',
         perms: ['tabs', 'storage', 'scripting', 'webNavigation', 'alarms', 'notifications', 'contextMenus', ...BROAD_HOSTS],
         indicators: ['tabs.query', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Targets other platforms', ...NETWORK],
         caps: {
-          scrape: { uses: "Reads product and checkout pages on store sites.", check: "It reads store pages only, not other sites." },
-          activity: { uses: "Detects which store you are on.", check: "It reports store visits only, not every page you open." }
+          scrape: { uses: 'Reads product and checkout pages on store sites.', check: 'It reads store pages only, not other sites.' },
+          activity: { uses: 'Detects which store you are on.', check: 'It reports store visits only, not every page you open.' }
         }
       },
       downloader: {
-        label: 'video or media downloader', article: 'a', short: "downloader",
-        keywords: /\b(download\w*|video|media|mp3|mp4|save (?:videos?|audio|music)|stream (?:saver|recorder))\b/i,
+        label: 'video or media downloader', article: 'a', short: 'downloader',
+        keywords: /\b(download\w*|save (?:videos?|audio|music|media|images?)|video (?:grabber|saver|downloader)|mp3|mp4|stream (?:saver|recorder)|media grabber|bulk (?:image )?download\w*)\b/i,
         permHints: ['downloads'],
-        why: "A media downloader watches requests to find video streams, runs code in video pages, and may send a site its own cookies to fetch media you are signed in for.",
-        perms: ['downloads', 'webRequest', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'offscreen', 'contextMenus', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', ...BROAD_HOSTS],
+        why: 'A media downloader watches requests to find video streams, runs code in video pages, and may send a site its own cookies to fetch media you are signed in for.',
+        perms: ['downloads', 'webRequest', 'webRequestBlocking', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'offscreen', 'contextMenus', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'nativeMessaging', 'cookies', ...BROAD_HOSTS],
         indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', 'Targets other platforms', 'document.cookie read', ...NETWORK],
         caps: {
-          activity: { uses: "Watches requests to find media streams.", check: "Visited URLs are not reported to its own servers." },
-          harvest: { uses: "Runs code in video pages to locate the media.", check: "Page content is not sent to its own servers." },
-          scrape: { uses: "Builds URLs for the video sites it supports.", check: "Requests go to those sites, not elsewhere." },
-          session: { uses: "Sends a site its own cookies to fetch media you are signed in for.", check: "Cookies go only back to that same site." }
+          activity: { uses: 'Watches requests to find media streams.', check: 'Visited URLs are not reported to its own servers.' },
+          harvest: { uses: 'Runs code in video pages to locate the media.', check: 'Page content is not sent to its own servers.' },
+          scrape: { uses: 'Builds URLs for the video sites it supports.', check: 'Requests go to those sites, not elsewhere.' },
+          session: { uses: 'Sends a site its own cookies to fetch media you are signed in for.', check: 'Cookies go only back to that same site.' }
+        }
+      },
+      enhancer: {
+        label: 'site enhancer for a specific website', article: 'a', short: 'site enhancer',
+        keywords: /\b(youtube|twitch|reddit|twitter|facebook|instagram|tiktok|steam|roblox|kick|discord|netflix|enhance\w*|enhancement suite|dislikes?|emotes|shorts|recommended videos)\b/i,
+        permHints: [],
+        why: 'A site enhancer runs code on the website it improves, reads that site’s pages, and may load data from the site or from its own service.',
+        perms: ['scripting', 'storage', 'tabs', 'activeTab', 'webNavigation', 'webRequest', 'contextMenus', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'notifications', 'alarms'],
+        indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', 'Navigation listener', 'Targets other platforms', 'document.cookie read', ...NETWORK],
+        caps: {
+          harvest: { uses: 'Runs code on the site it enhances to change how it works.', check: 'It runs only on that site, and page content is not sent elsewhere.' },
+          scrape: { uses: 'Builds links and API calls for the site it enhances.', check: 'Requests go to that site or the tool’s own service, not third parties.' },
+          activity: { uses: 'Follows page changes on single-page sites like video or social apps.', check: 'It doesn’t report the pages you visit.' },
+          session: { uses: 'Uses the site’s own cookies for features that need you signed in.', check: 'Cookies go only back to that same site.' }
+        }
+      },
+      translator: {
+        label: 'translator or dictionary', article: 'a', short: 'translator',
+        keywords: /\b(translat\w*|dictionar\w*|languages?|definitions?|thesaurus)\b/i,
+        permHints: [],
+        why: 'A translator reads the text you select, or the whole page, and sends it to a translation service.',
+        perms: ['scripting', 'storage', 'tabs', 'activeTab', 'contextMenus', 'tts', 'webRequest', 'webRequestBlocking', 'offscreen', ...BROAD_HOSTS],
+        indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
+        caps: {
+          harvest: { uses: 'Reads page or selected text and sends it to a translation service.', check: 'Only text you choose to translate is sent, and only when you ask.' }
         }
       },
       writing: {
-        label: 'writing or grammar assistant', article: 'a', short: "writing assistant",
+        label: 'writing or grammar assistant', article: 'a', short: 'writing assistant',
         keywords: /\b(grammar|spell\w*|writing|proofread\w*|rewrit\w*|paraphras\w*|tone|autocorrect)\b/i,
         permHints: [],
-        why: "A writing assistant reads what you type in text fields and sends it to its servers to check grammar and style.",
-        perms: ['scripting', 'tabs', 'storage', 'contextMenus', 'alarms', ...BROAD_HOSTS],
+        why: 'A writing assistant reads what you type in text fields and sends it to its servers to check grammar and style.',
+        perms: ['scripting', 'tabs', 'storage', 'contextMenus', 'alarms', 'cookies', 'identity', ...BROAD_HOSTS],
         indicators: ['Keystroke listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
         caps: {
-          input: { uses: "Reads typed text to check it.", check: "It skips password, card-number and other sensitive fields." }
-        }
-      },
-      recorder: {
-        label: 'screen capture or recording tool', article: 'a', short: "screen recorder",
-        keywords: /\b(screen\s?shots?|screen ?record\w*|screen ?capture|record (?:your )?screen|capture|recorder|video messages?)\b/i,
-        permHints: ['desktopCapture', 'tabCapture'],
-        why: "A screen recorder captures the screen, tab, camera or microphone and uploads the recording.",
-        perms: ['desktopCapture', 'tabCapture', 'activeTab', 'scripting', 'tabs', 'offscreen', 'storage', 'downloads', 'notifications', ...BROAD_HOSTS],
-        indicators: ['Screenshot of visible tab', 'Tab or screen recording', 'Camera or microphone', 'Injects scripts into tabs', 'Dynamic Script Injection', ...NETWORK],
-        caps: {
-          screen: { uses: "Captures and uploads recordings.", check: "Capture starts only when you start it." }
+          input: { uses: 'Reads typed text to check it.', check: 'It skips password, card-number and other sensitive fields.' }
         }
       },
       ai: {
-        label: 'AI assistant or summarizer', article: 'an', short: "AI assistant",
-        keywords: /\b(ai|gpt|chat\s?bot|summar\w*|assistant|copilot|ask (?:the |any )?page|chat with)\b/i,
+        label: 'AI assistant or summarizer', article: 'an', short: 'AI assistant',
+        keywords: /\b(ai|gpt|chat\s?bot|summar\w*|assistant|copilot|ask (?:the |any )?page|chat with|llm)\b/i,
         permHints: ['sidePanel'],
-        why: "An AI assistant reads the page you ask about and sends it to a language model.",
-        perms: ['scripting', 'tabs', 'storage', 'contextMenus', 'sidePanel', 'activeTab', ...BROAD_HOSTS],
+        why: 'An AI assistant reads the page you ask about and sends it to a language model.',
+        perms: ['scripting', 'tabs', 'storage', 'contextMenus', 'sidePanel', 'activeTab', 'identity', ...BROAD_HOSTS],
         indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
         caps: {
-          harvest: { uses: "Reads the current page and sends it to a model.", check: "It reads a page only when you ask it to." }
+          harvest: { uses: 'Reads the current page and sends it to a model.', check: 'It reads a page only when you ask it to.' }
+        }
+      },
+      reader: {
+        label: 'reading, speech or accessibility tool', article: 'a', short: 'reading tool',
+        keywords: /\b(read (?:aloud|out loud)|text[- ]to[- ]speech|tts|voice reader|reader (?:view|mode)|(?:clean|article|feed|rss) reader|reading (?:mode|view)|distraction-free (?:reading|reader)|readability|dyslex\w*|accessib\w*|screen reader|speak\w*|epub|e-?books?)\b/i,
+        permHints: ['tts', 'ttsEngine'],
+        why: 'A reading or speech tool reads page text so it can show it more clearly or speak it, sometimes through a cloud voice service.',
+        perms: ['tts', 'ttsEngine', 'scripting', 'activeTab', 'storage', 'contextMenus', 'offscreen', 'identity', ...BROAD_HOSTS],
+        indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
+        caps: {
+          harvest: { uses: 'Reads page text to display or speak it.', check: 'Text goes to a voice service only when you use it.' }
+        }
+      },
+      appearance: {
+        label: 'dark mode, theme or page-styling tool', article: 'a', short: 'styling tool',
+        keywords: /\b(dark (?:mode|theme|reader)|night (?:mode|shift)|themes?|colou?rs?|style (?:sheets?|editor|manager)s?|stylesheets?|restyl\w*|custom css|css|fonts?|redesign\w*|smooth scroll\w*|gestures?|right[- ]click|appearance|tab bar colou?r)\b/i,
+        permHints: ['theme'],
+        why: 'A styling tool changes how pages look, which means running code or CSS in every page you open.',
+        perms: ['scripting', 'storage', 'tabs', 'activeTab', 'contextMenus', 'alarms', ...BROAD_HOSTS],
+        indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
+        caps: {
+          harvest: { uses: 'Runs code in each page to restyle it.', check: 'Page content is not sent out.' }
+        }
+      },
+      tabs: {
+        label: 'tab, session or bookmark manager', article: 'a', short: 'tab manager',
+        keywords: /\b(tabs? (?:manager|organi[sz]er|suspender|saver|groups?|tree|discard\w*|reload\w*|bar|clutter)|vertical tabs|sessions?|bookmarks?|sidebar|memory (?:saver|load)|tab clutter|tree of tabs)\b/i,
+        permHints: ['tabGroups', 'sessions', 'bookmarks', 'tabHide'],
+        why: 'A tab manager reads your open tabs and their addresses to organise, suspend or save them.',
+        perms: ['tabs', 'tabGroups', 'tabHide', 'sessions', 'bookmarks', 'storage', 'unlimitedStorage', 'contextMenus', 'alarms', 'idle', 'history', 'topSites', 'cookies', 'notifications', 'scripting', 'activeTab'],
+        indicators: ['tabs.query', 'Navigation listener', 'Injects scripts into tabs', ...NETWORK],
+        caps: {
+          activity: { uses: 'Reads open tabs and their URLs to manage them.', check: 'Your tab list stays local, or syncs only to your own account.' }
+        }
+      },
+      search: {
+        label: 'search engine or new-tab page', article: 'a', short: 'search tool',
+        keywords: /\b(search engines?|default search|web search|private search|reverse image search|search tools?|new tab|start page|homepage)\b/i,
+        permHints: ['search', 'topSites'],
+        why: 'A search or new-tab extension changes where your searches go, or replaces the new-tab page, and sends your search terms to its search service.',
+        perms: ['search', 'topSites', 'storage', 'tabs', 'contextMenus', 'declarativeNetRequest', 'webRequest', 'activeTab'],
+        indicators: ['tabs.query', ...NETWORK],
+        caps: {}
+      },
+      focus: {
+        label: 'site blocker, focus or parental-control tool', article: 'a', short: 'site blocker',
+        keywords: /\b(block (?:sites?|websites?|distractions?)|site blocker|website blocker|focus|productivity|time[- ]wasting|(?:block|avoid|reduce) distractions?|distracting (?:sites|websites)|parental|screen time|leech\w*|redirect\w*|self-control)\b/i,
+        permHints: [],
+        why: 'A site blocker checks each page you open against your block list and redirects or blocks it.',
+        perms: ['declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'webNavigation', 'webRequest', 'webRequestBlocking', 'tabs', 'storage', 'unlimitedStorage', 'alarms', 'notifications', 'contextMenus', 'history', ...BROAD_HOSTS],
+        indicators: ['Navigation listener', 'Traffic listener (webRequest)', 'tabs.query', 'Remote-updated network rules', ...NETWORK],
+        caps: {
+          activity: { uses: 'Checks each page you open against your block list.', check: 'Visited URLs stay on your device, unless it is a parental-control tool that says it reports them.' }
+        }
+      },
+      mail: {
+        label: 'email, messaging or meeting tool', article: 'an', short: 'communication tool',
+        keywords: /\b(e-?mail|inbox|gmail|outlook|mail|aliases?|relay|meetings?|video calls?|conferenc\w*|chat|messag\w*|calendar)\b/i,
+        permHints: [],
+        why: 'A communication tool adds features to mail, chat or meeting pages, which means running code on those pages and talking to its own service.',
+        perms: ['scripting', 'storage', 'tabs', 'activeTab', 'identity', 'notifications', 'contextMenus', 'alarms', 'cookies', ...BROAD_HOSTS],
+        indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', 'Form submit interception', ...NETWORK],
+        caps: {
+          harvest: { uses: 'Runs code on mail, chat or meeting pages to add features.', check: 'Message content is sent only for features you use.' }
+        }
+      },
+      clipper: {
+        label: 'web clipper, notes or read-later tool', article: 'a', short: 'web clipper',
+        keywords: /\b(clip\w*|web clipper|save (?:pages?|articles?|links?|to|ideas)|read later|highlight\w*|notes?|annotat\w*|save button|archiv\w*|research papers)\b/i,
+        permHints: [],
+        why: 'A web clipper saves pages, links or highlights you choose to its service.',
+        perms: ['activeTab', 'scripting', 'contextMenus', 'storage', 'tabs', 'bookmarks', 'downloads', 'cookies', 'identity', 'notifications', 'clipboardWrite', 'clipboardRead', ...BROAD_HOSTS],
+        indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', 'Clipboard read', ...NETWORK],
+        caps: {
+          harvest: { uses: 'Captures pages you choose and sends them to its service.', check: 'It captures a page only when you ask.' }
+        }
+      },
+      media: {
+        label: 'audio or video player tool', article: 'an', short: 'media tool',
+        keywords: /\b(volume|equali[sz]er|audio|sound|boost|playback speed|speed control|picture[- ]in[- ]picture|video speed|h\.?264|flash emulator)\b/i,
+        permHints: ['tabCapture'],
+        why: 'An audio or video tool changes how media plays, sometimes by capturing a tab’s audio to process it.',
+        perms: ['tabCapture', 'scripting', 'activeTab', 'tabs', 'storage', 'offscreen', 'contextMenus', 'file:///*', ...BROAD_HOSTS],
+        indicators: ['Tab or screen recording', 'Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
+        caps: {
+          screen: { uses: 'Captures a tab’s audio to change its volume or sound.', check: 'Audio is processed on your device, not uploaded.' }
+        }
+      },
+      recorder: {
+        label: 'screen capture or recording tool', article: 'a', short: 'screen recorder',
+        keywords: /\b(screen\s?shots?|screen ?record\w*|screen ?capture|record (?:your )?screen|capture|recorder|video messages?)\b/i,
+        permHints: ['desktopCapture', 'tabCapture'],
+        why: 'A screen recorder captures the screen, tab, camera or microphone and uploads the recording.',
+        perms: ['desktopCapture', 'tabCapture', 'activeTab', 'scripting', 'tabs', 'offscreen', 'storage', 'downloads', 'notifications', ...BROAD_HOSTS],
+        indicators: ['Screenshot of visible tab', 'Tab or screen recording', 'Camera or microphone', 'Injects scripts into tabs', 'Dynamic Script Injection', ...NETWORK],
+        caps: {
+          screen: { uses: 'Captures and uploads recordings.', check: 'Capture starts only when you start it.' }
         }
       },
       files: {
-        label: 'PDF or file tool', article: 'a', short: "file tool",
+        label: 'PDF or file tool', article: 'a', short: 'file tool',
         keywords: /\b(pdf|convert\w*|compress\w*|merge|split|file tools?|documents?)\b/i,
         permHints: [],
-        why: "A PDF or file tool opens your files and usually uploads them to its servers for processing.",
+        why: 'A PDF or file tool opens your files and usually uploads them to its servers for processing.',
         perms: ['downloads', 'storage', 'tabs', 'contextMenus', 'scripting', 'offscreen', 'activeTab'],
         indicators: ['Injects scripts into tabs', ...NETWORK],
         caps: {}
@@ -1796,14 +2003,17 @@ async function sendPrompt(text) {
     function detectPurpose(name, description, perms) {
       // Split joined-up names ("SuperCoupons", "FastVPN") so keywords match inside them
       name = String(name || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
+      // Words from the extension itself decide; permissions only break ties, because
+      // the same permission (nativeMessaging, webRequestBlocking) serves many purposes.
+      // On equal scores the earlier, more specific profile wins.
       let best = null;
       for (const [id, p] of Object.entries(PURPOSE_PROFILES)) {
-        let s = 0;
         const n = String(name || '').match(new RegExp(p.keywords.source, 'gi'));
         const d = String(description || '').match(new RegExp(p.keywords.source, 'gi'));
-        s += (n ? n.length : 0) * 3 + (d ? Math.min(d.length, 3) : 0);
-        s += p.permHints.filter(h => perms.has(h)).length * 2;
-        if (s >= 2 && (!best || s > best.s)) best = { id, s };
+        const words = (n ? n.length : 0) * 3 + (d ? Math.min(d.length, 3) : 0);
+        if (!words) continue;
+        const s = words * 2 + p.permHints.filter(h => perms.has(h)).length;
+        if (!best || s > best.s) best = { id, s };
       }
       return best ? best.id : null;
     }
@@ -3098,6 +3308,7 @@ async function sendPrompt(text) {
       lastAuditReport = null;
       document.getElementById('audit-results').hidden = true;
       document.getElementById('purpose-select').disabled = false;
+      document.title = ROUTES['#audit'].title;
       window.scrollTo(0, 0);
     }
 

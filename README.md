@@ -1,48 +1,61 @@
 # ExtAudit
 
-Find out what a browser extension can read before you install it.
+See what a browser extension can do with your data before you install it.
 
-ExtAudit is a single HTML page that runs entirely in your browser. Files you load are never uploaded. Open `index.html` locally or host it anywhere static (GitHub Pages works as is).
+**Live:** [extaudit.vercel.app](https://extaudit.vercel.app)
 
-## What it does
+ExtAudit runs in your browser. The files you check are never uploaded. It is one HTML file, so you can also open `index.html` on your own computer.
 
-**Static audit.** Load a `.crx`, `.xpi` or `.zip` package, paste a manifest and scripts, or paste a store link. Firefox add-on links (addons.mozilla.org) download straight into the page, and the file is checked against the SHA-256 the store publishes. The Chrome Web Store and Edge Add-ons don't allow pages to download extensions, so for those links ExtAudit gives a one-line `curl` command that saves the file for you to drop in. ExtAudit reports:
+## How to use it
 
-- Permissions and host access, scored by impact: cookies, history, `debugger`, `proxy`, `webRequest`, identity and account email, tab and screen capture, `file://` access, `privacy` and `contentSettings` changes, device fingerprinting through `system.*`, and more.
-- Manifest attack surface: weak content security policy, `externally_connectable` open to every site, content scripts in the page's `MAIN` world or every frame, `incognito: "spanning"`, self-hosted `update_url`, search engine and homepage hijacking, retired Manifest V2.
-- Servers contacted, with known trackers flagged.
-- Code that sends or hides data: cookie and history dumps, `sendBeacon`, screenshots, clipboard reads, keystroke and password-field listeners, geolocation, camera, fingerprinting APIs, remote `importScripts`, `eval`, encoded strings. Both `chrome.*` and Firefox `browser.*` APIs are matched.
+1. Load an extension. You can:
+   - drop in a `.crx`, `.xpi` or `.zip` file,
+   - paste a store link, or
+   - paste the manifest and scripts.
+2. Read the report.
+3. Save it as PDF, Markdown or JSON, or copy a share link.
 
-- What the code adds up to: combinations found in the same file, such as a keystroke listener next to a network call, tab listeners plus script injection plus a network call, or research-panel IDs (`panelId`, `partnerId`, `distributorId`) sent alongside collected data.
-- Hard-coded secrets: Base64 strings are decoded in the browser, so a `user:password` pair, a hidden URL or encoded JavaScript shows up as what it is, along with the endpoint it belongs to. API keys, tokens, JWTs, Basic auth headers and private keys are matched too.
-- Every finding opens to the code around it. Minified one-line bundles are reformatted so config objects can be read.
+**Store links.** Firefox links download straight into the page, and the file is checked against the hash the store publishes. Chrome and Edge stores block this, so ExtAudit gives you a one-line command to save the file, then you drop it in.
 
-- Judged against its stated purpose: ExtAudit detects what kind of extension it is (VPN, password manager, ad blocker, shopping tool, downloader, writing or AI assistant, screen recorder, PDF tool) from its name and description, and you can change it. Capabilities that purpose needs are marked expected, with a note on what to check, and count for a fifth of their weight. Everything else is listed as "not explained by its purpose", the part "it's designed that way" doesn't answer.
+## What the report shows
 
-- Their words against their code: paste the extension's privacy policy or store data-use text, and ExtAudit finds promises such as "we don't collect your browsing history" or "your data never leaves your device" and lists what in the report shows the code can do that. For Firefox store links, the listing's own privacy policy is filled in automatically.
-- Store context for Firefox links: developer, daily users, rating, first-published and last-updated dates, and whether Mozilla recommends it.
-- Share links: the report summary is compressed into the link's `#fragment`, which browsers never send to a server, so the report exists only in the link. Decoded secrets are left out of shared links.
+- **What the code adds up to.** Dangerous combinations in the same file. For example, a keystroke listener next to a network call.
+- **Judged against its purpose.** ExtAudit works out what kind of extension it is and marks what that kind of tool needs as *expected*. Everything else is listed as *not explained by its purpose*. You can change the purpose if it guessed wrong.
+- **Their words against their code.** Paste the privacy policy and ExtAudit checks promises like "we don't collect your browsing history" against the code. Firefox listings fill this in for you.
+- **Permissions**, scored by risk.
+- **Attack surface**, such as a weak content security policy or any website being able to message the extension.
+- **Servers it contacts**, with known trackers marked.
+- **Code findings**, each with the file, line and the code around it. Minified code is reformatted so you can read it.
+- **Hidden secrets.** Base64 strings are decoded, so passwords, hidden links and keys show up plainly.
+- **Store details** for Firefox links: developer, users, rating and last update.
 
-Each indicator counts once toward the 0–100 score, so a large bundle that calls `fetch()` in 200 places isn't marked critical for that alone. Reports export as Markdown or JSON.
+### Purposes it knows
 
-## Archived
+VPN or proxy, password manager, privacy protection and tracker blocker, security and script blocker, ad blocker, cookie and consent tool, user-agent spoofer, developer tool and userscript manager, crypto wallet, shopping and coupon tool, media downloader, site enhancer (YouTube, Twitch, Reddit and similar), translator, writing assistant, AI assistant, reading and speech tool, dark mode and styling tool, tab manager, search engine and new tab, site blocker and parental control, email and meeting tool, web clipper, audio and video tool, screen recorder, and PDF or file tool.
 
-Two earlier tools are archived: hidden from the site and not started, with their code kept in `index.html`. To bring one back, remove its name from `ARCHIVED_MODULES` near the top of the script (`monitor` or `generator`).
+These profiles were checked against the permissions of the 200 most-used Firefox add-ons.
 
-**Live monitor.** The page wraps canvas, WebGL, audio, navigator, storage, cookie, `fetch`, XHR and `sendBeacon` APIs, then logs every call made by the built-in probes or your own snippet.
+## Share links
 
-**Monitor builder.** Generates a Manifest V3 extension (Chrome, Edge, Brave, Firefox 128+) that logs the same calls on any site you visit and shows them per tab. It asks only for the `storage` permission. Pages can't forge its events: they travel over a private `MessagePort` opened before any page script runs.
-
-## Limits
-
-Static analysis reads patterns, not intent. A clean report means none of these patterns were found, not that an extension is safe. Code that builds URLs or API names at run time can slip past it.
+A share link holds the report summary inside the link itself, after the `#`. Browsers never send that part to a server, so the report is not stored anywhere. Anyone with the link can read it. Decoded secrets are left out.
 
 ## Privacy
 
-The page makes one network request: JSZip 3.10.1 from cdnjs, pinned with a Subresource Integrity hash. Auditing from a Firefox store link adds requests to addons.mozilla.org for that add-on's listing, privacy policy and file only. There is no proxy: nothing about what you audit goes to any other server. Fonts are embedded. Your theme choice is the only thing stored, in your own browser's `localStorage`.
+- One network request on load: JSZip 3.10.1 from cdnjs, locked with an integrity hash.
+- Firefox store links also contact addons.mozilla.org for that add-on only.
+- No proxy, no analytics, no tracking.
+- The only thing saved is your light or dark theme choice, in your own browser.
+
+## Limits
+
+ExtAudit reads code patterns, not intent. A finding shows what the code **can** do, not proof that it does. A clean report means none of these patterns were found. It is not a guarantee of safety. Code downloaded after install, or built at run time, can slip past it.
+
+## Archived tools
+
+The live API monitor and the monitor-extension builder are hidden for now. Their code is still in `index.html`. To bring one back, remove `monitor` or `generator` from `ARCHIVED_MODULES` near the top of the script.
 
 ## Credits
 
-Designed and built by [@T3chFalcon](https://x.com/T3chFalcon). More work at [tomiwa-falade.com](https://tomiwa-falade.com).
+Built by [@T3chFalcon](https://x.com/T3chFalcon). More at [tomiwa-falade.com](https://tomiwa-falade.com).
 
-Fonts: [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next) and [IBM Plex Mono](https://github.com/IBM/plex), both under the SIL Open Font License 1.1 (see `licenses/`). [JSZip](https://stuk.github.io/jszip/) is MIT or GPLv3.
+Fonts: [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next) and [IBM Plex Mono](https://github.com/IBM/plex), under the SIL Open Font License 1.1 (see `licenses/`). [JSZip](https://stuk.github.io/jszip/) is MIT or GPLv3.
