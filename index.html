@@ -838,6 +838,49 @@
       return /(^|\.)reddit\.com$/.test(u.hostname) && /^\/r\/[^/]+\/comments\//.test(u.pathname);
     }
 
+    // Where string literals sit in one line, so code patterns don't match text: filter-rule
+    // data ("eval(function(p,a,c,k,e,d)"), log messages or rule descriptions that merely
+    // mention navigator.sendBeacon(). Regex literals are recognised by the usual heuristic
+    // (a / after an operator or opening bracket). Template literals count as strings.
+    function stringRanges(line) {
+      const out = [];
+      let i = 0;
+      const n = line.length;
+      let prev = '';
+      while (i < n) {
+        const c = line[i];
+        if (c === '"' || c === "'" || c === '`') {
+          const start = i++;
+          while (i < n && line[i] !== c) { if (line[i] === '\\') i++; i++; }
+          out.push([start, ++i]);
+          prev = c;
+          continue;
+        }
+        if (c === '/' && line[i + 1] === '/') break;                       // rest is a line comment
+        if (c === '/' && line[i + 1] === '*') { const e = line.indexOf('*/', i + 2); i = e < 0 ? n : e + 2; continue; }
+        if (c === '/' && (prev === '' || '(,=:[!&|?{};+-*%<>~^'.includes(prev))) {  // regex literal
+          // A slash that never closes within a short run was division, not a regex:
+          // step past it instead of swallowing the rest of a minified line
+          let j = i + 1;
+          let inClass = false;
+          const stop = Math.min(n, i + 1000);
+          while (j < stop && (inClass || line[j] !== '/')) { if (line[j] === '\\') j++; else if (line[j] === '[') inClass = true; else if (line[j] === ']') inClass = false; j++; }
+          if (j >= stop) { prev = '/'; i++; continue; }
+          i = j + 1;
+          prev = '/';
+          continue;
+        }
+        if (c !== ' ' && c !== '\t') prev = c;
+        i++;
+      }
+      return out;
+    }
+    function inRanges(ranges, idx) {
+      let lo = 0, hi = ranges.length - 1;
+      while (lo <= hi) { const mid = (lo + hi) >> 1; const [a, b] = ranges[mid]; if (idx < a) hi = mid - 1; else if (idx >= b) lo = mid + 1; else return true; }
+      return false;
+    }
+
     // Where /* ... */ comments sit in one line, carrying the open/closed state across lines
     function blockCommentRanges(line, inBlock) {
       const ranges = [];
@@ -871,6 +914,7 @@
 
     function isLibraryReference(hostname) {
       if (LIBRARY_REF_EXACT.has(hostname)) return true;
+      if (/^(?:docs|developer|developers|devdocs)\./.test(hostname)) return true;
       return LIBRARY_REF_SUFFIXES.some(h => hostname === h || hostname.endsWith('.' + h));
     }
 
@@ -1390,7 +1434,7 @@ async function sendPrompt(text) {
       if (/^https?:\/\/\S+$/i.test(s)) {
         return { indicator: 'Hidden URL (Base64)', severity: 'HIGH', category: 'Obfuscation Indicator', weight: 12, obf: true, url: s };
       }
-      if (/^[^\s:/]{1,128}:\S{1,256}$/.test(s)) {
+      if (/^[\w.@+-]{2,64}:[^\s"{}\[\],]{3,128}$/.test(s) && !/":/.test(s)) {
         return { indicator: 'Hard-coded credential (Base64 user:password)', severity: 'CRITICAL', category: 'Hardcoded Secret', weight: 15, secret: true, wantsNear: true };
       }
       if (/^[[{]/.test(s)) {
@@ -1423,7 +1467,9 @@ async function sendPrompt(text) {
       { name: 'Slack token', re: /xox[abpr]-[A-Za-z0-9-]{10,100}/g, severity: 'CRITICAL', weight: 15 },
       { name: 'JSON Web Token', re: /eyJ[A-Za-z0-9_-]{8,2000}\.eyJ[A-Za-z0-9_-]{8,4000}\.[A-Za-z0-9_-]{0,2000}/g, severity: 'HIGH', weight: 10 },
       { name: 'Basic auth header', re: /Basic\s{1,4}[A-Za-z0-9+/]{12,2048}={0,2}/g, severity: 'CRITICAL', weight: 15, decode: true },
-      { name: 'Credentials inside a URL', re: /https?:\/\/[^\s:@/"'`]{1,64}:[^\s@/"'`]{1,64}@[a-zA-Z0-9.-]{1,253}/g, severity: 'CRITICAL', weight: 15 },
+      // Error-reporting DSNs (https://<32 hex>@host) are client keys shipped on purpose
+      { name: 'Error-reporting key (public by design)', re: /https:\/\/[0-9a-f]{32}(?::[0-9a-f]{32})?@[a-z0-9.-]{1,200}\/\d{1,12}/g, severity: 'LOW', weight: 1, publicKey: true },
+      { name: 'Credentials inside a URL', re: /https?:\/\/(?![0-9a-f]{32}(?::[0-9a-f]{32})?@[a-z0-9.-]{1,200}\/\d)[^\s:@/"'`]{1,64}:[^\s@/"'`]{1,64}@[a-zA-Z0-9.-]{1,253}/g, severity: 'CRITICAL', weight: 15 },
       // Needs a body after the header (escaped newline, Base64, or the header ending its line,
       // since the scanner reads line by line), so a format
       // check like indexOf("-----BEGIN PRIVATE KEY-----") isn't reported as a key
@@ -1565,38 +1611,48 @@ async function sendPrompt(text) {
         keywords: /\b(vpn|proxy|proxies|unblock\w*|ip changer|hide (?:my )?ip|geo-?unblock|change (?:your )?location)\b/i,
         permHints: ['proxy'],
         why: 'A VPN needs proxy settings to route traffic and request listeners on all sites to answer proxy sign-in prompts. It has no need for page content, typed input or shopping data.',
-        perms: ['proxy', 'webRequest', 'webRequestBlocking', 'webRequestAuthProvider', 'privacy', 'storage', 'alarms', 'notifications', 'tabs', 'scripting', 'webNavigation', ...BROAD_HOSTS],
-        indicators: ['Sets a proxy', 'Traffic listener (webRequest)', 'tabs.query', ...NETWORK],
-        caps: {}
+        perms: ['browsingData', 'contextMenus', 'declarativeNetRequestWithHostAccess', 'declarativeNetRequest', 'nativeMessaging', 'proxy', 'webRequest', 'webRequestBlocking', 'webRequestAuthProvider', 'privacy', 'storage', 'alarms', 'notifications', 'tabs', 'scripting', 'webNavigation', 'management', ...BROAD_HOSTS],
+        indicators: ['Sets a proxy', 'Traffic listener (webRequest)', 'tabs.query', 'Lists installed extensions', 'Remote-updated network rules', 'Injects scripts into tabs', 'Dynamic Script Injection', ...NETWORK],
+        surface: ['main-world', 'document-start', 'all-frames', 'incognito'],
+        caps: {
+          activity: { uses: 'Watches requests to route them through the VPN or proxy.', check: "It doesn't report the URLs you visit. Most VPN privacy policies promise no logs; compare." },
+          harvest: { uses: 'Injects small scripts into pages to hide your real time zone, location or WebRTC address.', check: "Page content isn't sent anywhere." },
+          remote: { uses: 'Downloads its server list and routing rules.', check: 'The downloads are settings and rules, not code that gets executed.' }
+        }
       },
       password: {
         label: 'password manager', article: 'a', short: 'password manager',
-        keywords: /\b(password (?:manager|vault|generator|keeper)|passwords|passkeys?|vault|autofill|authenticator|2fa|one-time codes?|single sign-on|sso)\b/i,
+        keywords: /\b(password (?:manager|vault|generator|keeper|database)|passwords|passkeys?|vault|autofill|authenticator|2fa|one-time codes?|single sign-on|sso|pass)\b/i,
         permHints: [],
         why: 'A password manager reads login forms and password fields on every site to fill them, and syncs its vault to its own servers.',
-        perms: ['activeTab', 'scripting', 'tabs', 'storage', 'unlimitedStorage', 'clipboardWrite', 'clipboardRead', 'contextMenus', 'idle', 'alarms', 'notifications', 'nativeMessaging', 'privacy', 'webRequest', 'webRequestBlocking', 'webRequestAuthProvider', 'webNavigation', 'offscreen', 'identity', 'downloads', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'file:///*', ...BROAD_HOSTS],
-        indicators: ['Password field access', 'Form submit interception', 'Keystroke listener', 'Clipboard read', 'Injects scripts into tabs', 'tabs.query', 'Navigation listener', 'Traffic listener (webRequest)', ...NETWORK],
-        surface: ['all-frames', 'document-start', 'war'],
+        perms: ['activeTab', 'scripting', 'tabs', 'storage', 'unlimitedStorage', 'clipboardWrite', 'clipboardRead', 'contextMenus', 'idle', 'alarms', 'notifications', 'nativeMessaging', 'privacy', 'webRequest', 'webRequestBlocking', 'webRequestAuthProvider', 'webNavigation', 'offscreen', 'identity', 'downloads', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'file:///*', 'management', 'cookies', ...BROAD_HOSTS],
+        indicators: ['Password field access', 'Form submit interception', 'Keystroke listener', 'Clipboard read', 'Injects scripts into tabs', 'tabs.query', 'Navigation listener', 'Traffic listener (webRequest)', 'Screenshot of visible tab', 'cookies.get', 'cookies.getAll', 'Lists installed extensions', 'Dynamic Script Injection', 'document.cookie read', ...NETWORK],
+        surface: ['all-frames', 'document-start', 'war', 'main-world', 'incognito', 'platforms'],
         caps: {
           input: { uses: 'Reads password fields and forms to fill and save logins.', check: 'The vault syncs only to its own domain and is encrypted before it leaves the browser.' },
           harvest: { uses: 'Watches tabs and injects autofill scripts into login pages.', check: 'Page content beyond the login fields is not sent anywhere.' },
-          activity: { uses: 'Tracks navigation to match saved logins to the site you are on.', check: 'Visited URLs stay on the device and are not reported.' }
+          activity: { uses: 'Tracks navigation to match saved logins to the site you are on.', check: 'Visited URLs stay on the device and are not reported.' },
+          screen: { uses: 'Reads the visible tab to scan a QR code when you set up a two-factor code.', check: 'Capture happens only when you ask it to scan, and the image stays on your device.' },
+          session: { uses: "Reads its own service's sign-in cookies to keep you logged in.", check: 'It reads cookies only for its own domains.' },
+          scrape: { uses: 'Carries fill rules and sign-in pages for specific websites.', check: 'It contacts those sites only when you use them.' }
         }
       },
       tracker: {
         label: 'tracker blocker or privacy protection tool', article: 'a', short: 'privacy protection',
-        keywords: /\b(anti-?track\w*|trackers?|tracking protection|stop (?:companies )?(?:from )?(?:spying|tracking)|spying on you|privacy (?:protect\w*|guard\w*|shield|essentials)|surveillance|containers?|isolat\w* (?:sites|cookies|tabs)|decentrali[sz]\w*|cdn|(?:against|block\w*|prevent\w*|stop\w*|remov\w*|from) tracking|tracking (?:elements|parameters|links|you)|(?:being|getting) tracked)\b/i,
+        keywords: /\b(anti-?track\w*|trackers?|link[- ]?(?:conversion|tracking|rewrit\w*)|tracking (?:links?|parameters?|redirects?)|clean(?:s|er)? (?:up )?(?:links|urls)|tracking protection|stop (?:companies )?(?:from )?(?:spying|tracking)|spying on you|privacy (?:protect\w*|guard\w*|shield|essentials)|surveillance|containers?|isolat\w* (?:sites|cookies|tabs)|decentrali[sz]\w*|cdn|(?:against|block\w*|prevent\w*|stop\w*|remov\w*|from) tracking|tracking (?:elements|parameters|links|you)|(?:being|getting) tracked)\b/i,
         permHints: ['privacy', 'contextualIdentities'],
         why: 'A tracker blocker inspects every request to stop trackers, adjusts privacy settings and cookies, and may run small scripts in pages to break tracking.',
-        perms: ['webRequest', 'webRequestBlocking', 'declarativeNetRequest', 'declarativeNetRequestFeedback', 'declarativeNetRequestWithHostAccess', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'privacy', 'cookies', 'contentSettings', 'browsingData', 'alarms', 'contextMenus', 'idle', ...BROAD_HOSTS],
-        indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Remote-updated network rules', 'tabs.query', 'cookies.getAll', 'cookies.get', 'Clears browsing data', 'document.cookie read', 'Fingerprinting API', ...NETWORK],
-        surface: ['war', 'all-frames', 'document-start', 'persistent'],
+        perms: ['downloads', 'webRequest', 'webRequestBlocking', 'declarativeNetRequest', 'declarativeNetRequestFeedback', 'declarativeNetRequestWithHostAccess', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'privacy', 'cookies', 'contentSettings', 'browsingData', 'alarms', 'contextMenus', 'idle', 'management', ...BROAD_HOSTS],
+        indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Remote-updated network rules', 'tabs.query', 'cookies.getAll', 'cookies.get', 'Clears browsing data', 'document.cookie read', 'Fingerprinting API', 'eval()', 'new Function()', 'Screenshot of visible tab', 'Lists installed extensions', 'Password field access', 'Form submit interception', 'Keystroke listener', ...NETWORK],
+        surface: ['war', 'all-frames', 'document-start', 'persistent', 'main-world', 'incognito', 'platforms', 'search-override'],
         trackersExpected: true,
         caps: {
           activity: { uses: 'Inspects requests to spot and block trackers.', check: 'It sends no record of the pages you visit; outbound calls are tracker-list updates.' },
           harvest: { uses: 'Runs scripts in pages to block tracking techniques.', check: 'Page content is not sent out.' },
           session: { uses: 'Reads and removes tracking cookies.', check: 'Cookie values are never sent anywhere.' },
-          remote: { uses: 'Downloads updated tracker lists.', check: 'The downloads are lists and rules, not code that gets executed.' }
+          remote: { uses: 'Downloads updated tracker lists.', check: 'The downloads are lists and rules, not code that gets executed.' },
+          screen: { uses: 'Can attach a screenshot when you report a broken page.', check: 'It captures only when you send a report, and the report goes to its own support service.' },
+          scrape: { uses: 'Carries site-specific rules for well-known sites.', check: 'Requests go to its own rule servers, not to those sites on your behalf.' }
         }
       },
       security: {
@@ -1604,14 +1660,17 @@ async function sendPrompt(text) {
         keywords: /\b(malware|malicious|phishing|scams?|fraud|harmful (?:sites|websites|addresses)|safe browsing|antivirus|threats?|security suite|script blocker|block (?:scripts|javascript)|javascript (?:blocker|toggle|switch)|protection|safe web|browser (?:safety|guard)|security)\b/i,
         permHints: ['nativeMessaging'],
         why: 'A security tool checks the sites you visit and the requests they make against threat lists, and may block scripts before they run.',
-        perms: ['webRequest', 'webRequestBlocking', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'contentSettings', 'nativeMessaging', 'notifications', 'contextMenus', 'alarms', 'cookies', ...BROAD_HOSTS],
-        indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Remote-updated network rules', 'tabs.query', ...NETWORK],
-        surface: ['all-frames', 'document-start', 'war', 'persistent'],
+        perms: ['downloads', 'webRequest', 'webRequestBlocking', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'contentSettings', 'nativeMessaging', 'notifications', 'contextMenus', 'alarms', 'cookies', 'privacy', ...BROAD_HOSTS],
+        indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Remote-updated network rules', 'tabs.query', 'Password field access', 'Screenshot of visible tab', 'cookies.getAll', 'cookies.get', 'Lists installed extensions', 'Form submit interception', ...NETWORK],
+        surface: ['all-frames', 'document-start', 'war', 'persistent', 'main-world', 'incognito', 'platforms'],
         trackersExpected: true,
         caps: {
           activity: { uses: 'Checks the sites you visit against a threat list.', check: 'Whether full URLs go to its servers. Many safe-browsing tools send them; the privacy policy should say so.' },
           harvest: { uses: 'Runs scripts in pages to block threats or scripts.', check: 'Page content is not sent out.' },
-          remote: { uses: 'Downloads updated threat lists.', check: 'The downloads are lists and rules, not code that gets executed.' }
+          remote: { uses: 'Downloads updated threat lists.', check: 'The downloads are lists and rules, not code that gets executed.' },
+          input: { uses: 'Watches password fields to warn you before you type a password on a suspicious site.', check: 'What it sends is a check on the site, never the password itself.' },
+          session: { uses: 'Checks cookies for tracking or session hijacking.', check: 'Cookie values are never sent anywhere.' },
+          scrape: { uses: 'Carries rules for specific websites.', check: 'Requests go to its own threat service, not to those sites on your behalf.' }
         }
       },
       adblock: {
@@ -1619,14 +1678,17 @@ async function sendPrompt(text) {
         keywords: /\b(ad-?\s?block\w*|\w+block|ads? (?:remover|free|skip\w*)|block\w* (?:ads|pop-?ups|annoyances)|content (?:blocker|filter)|wide-spectrum|pop-?up block\w*|filter lists?)\b/i,
         permHints: ['declarativeNetRequest', 'webRequestBlocking'],
         why: 'An ad blocker sees every request to decide what to block, runs small scripts in pages to hide elements, and downloads filter lists.',
-        perms: ['declarativeNetRequest', 'declarativeNetRequestFeedback', 'declarativeNetRequestWithHostAccess', 'webRequest', 'webRequestBlocking', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'contextMenus', 'alarms', 'privacy', 'cookies', 'file:///*', ...BROAD_HOSTS],
-        indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Remote-updated network rules', 'tabs.query', 'document.cookie read', 'Keystroke listener', ...NETWORK],
-        surface: ['war', 'all-frames', 'document-start', 'persistent'],
+        perms: ['downloads', 'declarativeNetRequest', 'declarativeNetRequestFeedback', 'declarativeNetRequestWithHostAccess', 'webRequest', 'webRequestBlocking', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'contextMenus', 'alarms', 'privacy', 'cookies', 'file:///*', 'management', 'browsingData', ...BROAD_HOSTS],
+        indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Remote-updated network rules', 'tabs.query', 'document.cookie read', 'Keystroke listener', 'eval()', 'new Function()', 'Screenshot of visible tab', 'cookies.getAll', 'cookies.get', 'Lists installed extensions', 'Fingerprinting API', ...NETWORK],
+        surface: ['war', 'all-frames', 'document-start', 'persistent', 'main-world', 'incognito', 'platforms'],
         trackersExpected: true,
         caps: {
           activity: { uses: 'Inspects requests to decide what to block.', check: 'Outbound calls are filter-list downloads, not the URLs you visit.' },
           harvest: { uses: 'Runs scripts in pages to hide ads and repair layouts.', check: 'Page content is not sent out.' },
-          remote: { uses: 'Downloads updated filter lists.', check: 'The downloads are blocking rules, not code that gets executed.' }
+          remote: { uses: 'Downloads updated filter lists.', check: 'The downloads are blocking rules, not code that gets executed.' },
+          screen: { uses: 'Can attach a screenshot when you report a broken page.', check: 'It captures only when you send a report, and the report goes to its own support service.' },
+          session: { uses: 'Reads cookies to remove tracking cookies or repair a page that blocking broke.', check: 'Cookie values are never sent anywhere.' },
+          scrape: { uses: 'Carries site-specific rules for well-known sites.', check: 'Requests go to its own rule servers, not to those sites on your behalf.' }
         }
       },
       cookies: {
@@ -1634,12 +1696,13 @@ async function sendPrompt(text) {
         keywords: /\b(cookies? (?:warnings?|banners?|notices?|notifications?|consent|pop-?ups?|manager|cleaner|editor|auto-?delete|deleter)|consent (?:forms?|banners?|pop-?ups?|manager)|gdpr|cookie\w*|clear (?:the )?(?:cache|browsing data|history|cookies))\b/i,
         permHints: ['cookies', 'browsingData'],
         why: 'A cookie tool reads and deletes cookies or browsing data, or runs scripts on pages to answer or hide consent banners.',
-        perms: ['cookies', 'browsingData', 'tabs', 'activeTab', 'storage', 'scripting', 'webNavigation', 'webRequest', 'webRequestBlocking', 'contextMenus', 'alarms', 'notifications', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', ...BROAD_HOSTS],
-        indicators: ['cookies.getAll', 'cookies.get', 'document.cookie read', 'Clears browsing data', 'Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
+        perms: ['downloads', 'cookies', 'browsingData', 'tabs', 'activeTab', 'storage', 'scripting', 'webNavigation', 'webRequest', 'webRequestBlocking', 'contextMenus', 'alarms', 'notifications', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', ...BROAD_HOSTS],
+        indicators: ['cookies.getAll', 'cookies.get', 'document.cookie read', 'Clears browsing data', 'Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', 'Traffic listener (webRequest)', 'Navigation listener', ...NETWORK],
         surface: ['all-frames', 'document-start', 'war'],
         caps: {
           session: { uses: 'Reads cookies to delete them or record your consent choices.', check: 'Cookie values are never sent anywhere.' },
-          harvest: { uses: 'Runs scripts on pages to answer or hide consent banners.', check: 'Page content is not sent out.' }
+          harvest: { uses: 'Runs scripts on pages to answer or hide consent banners.', check: 'Page content is not sent out.' },
+          activity: { uses: 'Watches requests to block or strip cookie banners.', check: "Visited URLs aren't sent anywhere." }
         }
       },
       spoofer: {
@@ -1712,7 +1775,7 @@ async function sendPrompt(text) {
       },
       enhancer: {
         label: 'site enhancer for a specific website', article: 'a', short: 'site enhancer',
-        keywords: /\b(youtube|twitch|reddit|twitter|facebook|instagram|tiktok|steam|roblox|kick|discord|netflix|enhance\w*|enhancement suite|dislikes?|emotes|shorts|recommended videos)\b/i,
+        keywords: /\b(youtube|twitch|reddit|steam|roblox|kick|discord|netflix|enhance\w*|enhancement suite|dislikes?|emotes|shorts|recommended videos)\b/i,
         permHints: [],
         why: 'A site enhancer runs code on the website it improves, reads that site’s pages, and may load data from the site or from its own service.',
         perms: ['scripting', 'storage', 'tabs', 'activeTab', 'webNavigation', 'webRequest', 'contextMenus', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'notifications', 'alarms'],
@@ -1800,7 +1863,8 @@ async function sendPrompt(text) {
         permHints: ['search', 'topSites'],
         why: 'A search or new-tab extension changes where your searches go, or replaces the new-tab page, and sends your search terms to its search service.',
         perms: ['search', 'topSites', 'storage', 'tabs', 'contextMenus', 'declarativeNetRequest', 'webRequest', 'activeTab'],
-        indicators: ['tabs.query', ...NETWORK],
+        indicators: ['tabs.query', 'Traffic listener (webRequest)', 'Navigation listener', ...NETWORK],
+        surface: ['search-override'],
         caps: {}
       },
       focus: {
@@ -1827,7 +1891,7 @@ async function sendPrompt(text) {
       },
       clipper: {
         label: 'web clipper, notes or read-later tool', article: 'a', short: 'web clipper',
-        keywords: /\b(clip\w*|web clipper|save (?:pages?|articles?|links?|to|ideas)|read later|highlight\w*|notes?|annotat\w*|save button|archiv\w*|research papers)\b/i,
+        keywords: /\b(clip\w*|web clipper|save (?:pages?|articles?|links?|to|ideas)|save (?:a |the )?(?:complete |whole |full )?(?:web ?)?pages?|single html file|read later|highlight\w*|notes?|annotat\w*|save button|archiv\w*|research papers)\b/i,
         permHints: [],
         why: 'A web clipper saves pages, links or highlights you choose to its service.',
         perms: ['activeTab', 'scripting', 'contextMenus', 'storage', 'tabs', 'bookmarks', 'downloads', 'cookies', 'identity', 'notifications', 'clipboardWrite', 'clipboardRead', ...BROAD_HOSTS],
@@ -1883,7 +1947,7 @@ async function sendPrompt(text) {
         const count = (s) => (String(s || '').match(new RegExp(p.keywords.source, 'gi')) || []).length;
         const words = Math.max(count(rawName), count(splitName)) * 3 + Math.min(count(description), 3);
         if (!words) continue;
-        const s = words * 2 + p.permHints.filter(h => perms.has(h)).length;
+        const s = words * 2 + p.permHints.filter(h => perms.has(h)).length * 2;
         if (!best || s > best.s) best = { id, s };
       }
       return best ? best.id : null;
@@ -1906,6 +1970,13 @@ async function sendPrompt(text) {
       const codeFindings = [];
 
       let score = 0;
+      // Every point added to the score, with its reason: [group, label, points]
+      const scoreParts = [];
+      const addScore = (group, label, points) => {
+        if (!points) return;
+        score += points;
+        scoreParts.push([group, label, points]);
+      };
 
       // Stated purpose: chosen by the user, or detected from the extension's own name,
       // description and permissions. null = judge without assuming a purpose.
@@ -1925,7 +1996,7 @@ async function sendPrompt(text) {
             title: 'Malformed manifest.json',
             detail: `JSON parse error: ${e.message}`
           });
-          score += 10;
+          addScore('surface', 'Malformed manifest.json', 10);
         }
       }
 
@@ -1966,20 +2037,32 @@ async function sendPrompt(text) {
         }
         profile = purposeId ? PURPOSE_PROFILES[purposeId] : null;
 
+        const WILDCARD_SCORE_CAP = 18;
+        // Broad host patterns all mean "every site": score only the strongest one
+        const isBroadHost = (x) => BROAD_HOSTS.includes(x) || /^(?:\*|https?|wss?|ftp):\/\/\*\/\*?$/.test(x);
+        const broadList = [...allPerms].filter(isBroadHost);
+        const broadTop = broadList.sort((a, b) => ((PERMISSION_RULES[b] || {}).weight || 0) - ((PERMISSION_RULES[a] || {}).weight || 0))[0];
+        const allowsBroad = !!(profile && profile.perms.some(isBroadHost));
         allPerms.forEach(p => {
           if (/^file:\/\//i.test(p) && p !== 'file:///*') return; // reported once as file:///*
+          if (isBroadHost(p) && p !== broadTop) {
+            permFindings.push({ permission: p, severity: 'LOW', desc: `Same reach as ${broadTop}, so it isn’t counted again.`, expected: allowsBroad });
+            return;
+          }
           if (PERMISSION_RULES[p]) {
             const rule = PERMISSION_RULES[p];
             const expected = isExpectedPerm(p);
             permFindings.push({ permission: p, severity: rule.severity, desc: rule.desc, expected });
-            score += expected ? Math.round(rule.weight * EXPECTED_WEIGHT) : rule.weight;
+            addScore(expected ? 'permission (expected)' : 'permission', p, expected ? Math.round(rule.weight * EXPECTED_WEIGHT) : rule.weight);
           } else if (/^https?:\/\/\*\./.test(p) || p.includes('*')) {
             permFindings.push({
               permission: p,
               severity: 'MEDIUM',
               desc: 'Wildcard host pattern granting access to multiple subdomains or paths.'
             });
-            score += 6;
+            // Many site-specific patterns (one per country domain) are one decision, not 200
+            const used = scoreParts.filter(x => x[0] === 'permission' && x[1] === 'host patterns').reduce((a, x) => a + x[2], 0);
+            addScore('permission', 'host patterns', Math.min(6, WILDCARD_SCORE_CAP - used));
           }
         });
 
@@ -1989,7 +2072,7 @@ async function sendPrompt(text) {
         const flag = (severity, title, detail, weight, id = null) => {
           const expected = !!(id && profile && profile.surface && profile.surface.includes(id));
           surfaceFindings.push({ severity, title, detail, id, expected });
-          score += expected ? Math.round(weight * EXPECTED_WEIGHT) : weight;
+          addScore(expected ? 'surface (expected)' : 'surface', title, expected ? Math.round(weight * EXPECTED_WEIGHT) : weight);
         };
 
         if (manifest.web_accessible_resources && manifest.web_accessible_resources.length > 0) {
@@ -2016,8 +2099,12 @@ async function sendPrompt(text) {
           || cspRaw.match(/(?:^|;)\s*default-src\s+([^;]+)/i)?.[1]
           || '';
         if (/(?:^|[\s'])unsafe-(?:eval|inline)\b|https?:\/\//i.test(scriptDirective)) {
-          flag('CRITICAL', 'Weak content security policy',
-            `Its script policy allows unsafe code or scripts from other servers: "${scriptDirective.trim()}". Full policy: "${cspRaw}".`, 20, 'csp');
+          const remoteScripts = /https?:\/\//i.test(scriptDirective);
+          flag(remoteScripts ? 'CRITICAL' : 'HIGH', 'Weak content security policy',
+            remoteScripts
+              ? `Its script policy allows scripts from other servers: "${scriptDirective.trim()}". Full policy: "${cspRaw}".`
+              : `Its script policy allows eval or inline scripts in its own pages: "${scriptDirective.trim()}". Full policy: "${cspRaw}".`,
+            remoteScripts ? 20 : 12, 'csp');
         }
 
         // MV2 background page that never unloads
@@ -2050,7 +2137,7 @@ async function sendPrompt(text) {
         const broadCs = cs.filter(c => (c.matches || []).some(m => BROAD_MATCHES.has(m)));
         if (broadCs.some(c => c.world === 'MAIN')) {
           flag('HIGH', 'Runs code in the page’s own JavaScript world on every site',
-            'A content script with world: "MAIN" shares globals with the page. It can read page variables, tokens and framework state, and the page can tamper with it.', 10);
+            'A content script with world: "MAIN" shares globals with the page. It can read page variables, tokens and framework state, and the page can tamper with it.', 10, 'main-world');
         }
         if (broadCs.some(c => c.all_frames)) {
           flag('MEDIUM', 'Runs in every frame on every site',
@@ -2063,8 +2150,8 @@ async function sendPrompt(text) {
 
         // Incognito
         if (manifest.incognito === 'spanning' && [...allPerms].some(p => BROAD_MATCHES.has(p))) {
-          flag('MEDIUM', 'Shares state between private and normal windows',
-            'incognito: "spanning" uses one background process for both, so data seen in private windows can be linked to your normal profile if you allow it in incognito.', 6);
+          flag('LOW', 'Shares state between private and normal windows',
+            'With incognito set to spanning, one background process serves private and normal windows, so it could link the two if you allow it in private windows.', 2, 'incognito');
         }
 
         // Self-hosted updates bypass store review
@@ -2088,7 +2175,7 @@ async function sendPrompt(text) {
           let searchHost = '';
           try { searchHost = new URL(String(sp.search_provider.search_url).replace(/\{[^}]+\}/g, 'x')).hostname; } catch (_) {}
           flag('HIGH', 'Replaces your default search engine',
-            `Every search you type goes to ${searchHost || 'a provider it chooses'}, which sees the full query.`, 12);
+            `Every search you type goes to ${searchHost || 'a provider it chooses'}, which sees the full query.`, 12, 'search-override');
         }
         if (sp.homepage || sp.startup_pages) {
           flag('MEDIUM', 'Changes your homepage or startup pages',
@@ -2137,20 +2224,22 @@ async function sendPrompt(text) {
         { name: 'Keystroke listener', regex: /addEventListener\s*\(\s*['"]key(?:down|up|press)['"]/, pageOnly: true, severity: 'MEDIUM', cat: 'Surveillance', weight: 8 },
         // A DOM query or property check for password inputs. Not CSS: styled-components
         // `&[type="password"]` and Sizzle's `password:"[type=password]"` table are styles/selectors.
-        { name: 'Password field access', regex: /(?:querySelector(?:All)?|closest|matches|\$|jQuery)\s*\(\s*['"`][^'"`]{0,200}?\[\s*type\s*=\s*\\?['"]?password|\.type\s*===?\s*['"]password['"]|['"]password['"]\s*===?\s*[\w$.]{1,40}\.type\b|getAttribute\s*\(\s*['"]type['"]\s*\)\s*===?\s*['"]password['"]/,
+        { name: 'Password field access', inStrings: true, regex: /(?:querySelector(?:All)?|closest|matches|\$|jQuery)\s*\(\s*['"`][^'"`]{0,200}?\[\s*type\s*=\s*\\?['"]?password|\.type\s*===?\s*['"]password['"]|['"]password['"]\s*===?\s*[\w$.]{1,40}\.type\b|getAttribute\s*\(\s*['"]type['"]\s*\)\s*===?\s*['"]password['"]/,
           // Framework helpers test text||search||tel||url||password||contentEditable to manage focus;
           // harvesters look for password specifically
           // ...and CSS-in-JS spacing for password inputs (padding next to the reveal button)
           ignoreNear: /contentEditable|documentMode|["']search["']\s*===|===\s*["']search["']|padding/i, pageOnly: true, severity: 'HIGH', cat: 'Surveillance', weight: 14 },
         { name: 'Form submit interception', regex: /addEventListener\s*\(\s*['"]submit['"]/, pageOnly: true, severity: 'MEDIUM', cat: 'Surveillance', weight: 6 },
         { name: 'document.cookie read', regex: /document\.cookie(?!\s*=[^=])/, severity: 'MEDIUM', cat: 'Data Access Sink', weight: 6 },
-        { name: 'Geolocation', regex: /navigator\.geolocation\.(?:getCurrentPosition|watchPosition)/, severity: 'HIGH', cat: 'Surveillance', weight: 12 },
+        // A call reads your location; assigning or saving the function is spoofing it
+        { name: 'Geolocation', regex: /navigator\.geolocation\.(?:getCurrentPosition|watchPosition)\s*\(/, severity: 'HIGH', cat: 'Surveillance', weight: 12 },
         { name: 'Camera or microphone', regex: /getUserMedia\s*\(/, severity: 'HIGH', cat: 'Surveillance', weight: 12 },
         // Calls only: a bare "OfflineAudioContext" string in a globals list is not a fingerprint.
         // rrweb's canvas capture (rr_dataURL) is reported as session replay instead.
         { name: 'Fingerprinting API', pageOnly: true, uiName: 'Canvas or audio API in the extension’s own pages', regex: /\.toDataURL\s*\(|\.getImageData\s*\(|\b(?:new\s+)?(?:webkit)?OfflineAudioContext\s*\(|\bgetParameter\s*\(\s*[\w$]{0,40}\.?(?:UNMASKED_|RENDERER|VENDOR)|getBattery\s*\(|\benumerateDevices\s*\(/, ignoreNear: /rr_dataURL|rrweb/, severity: 'MEDIUM', cat: 'Fingerprinting', weight: 8 },
         // Session replay: records the page (DOM, inputs, mouse) like a video
-        { name: 'Session replay recorder', regex: /\brr_dataURL\b|\brrweb(?:Snapshot|Event|-?player|Record)?\b|__rrweb|\bblockClass\s*:\s*['"]rr-block['"]|\b(?:LogRocket|FS\.identify|hotjar|_hjSettings|clarity\(\s*['"]set|replaysSessionSampleRate|startSessionRecording)\b/, severity: 'HIGH', cat: 'Surveillance', weight: 12 },
+        // The recorder's API in use (init calls, config keys), not tracker names in a blocklist
+        { name: 'Session replay recorder', regex: /\brr_dataURL\b|\brrweb(?:Record)?\s*\(|\brrweb\.record\s*\(|__rrweb__|\bblockClass\s*:\s*['"]rr-block['"]|\bLogRocket\.init\s*\(|\bFS\.identify\s*\(|\b_hjSettings\s*=|\bclarity\s*\(\s*['"]set['"]|\breplaysSessionSampleRate\s*:|\bstartSessionRecording\s*\(/, severity: 'HIGH', cat: 'Surveillance', weight: 12 },
         { name: 'Remote script import', regex: /importScripts\s*\(\s*['"`]https?:|\bimport\s*\(\s*['"`]https?:/, severity: 'CRITICAL', cat: 'Remote Code / Injection', weight: 20 },
         { name: 'String passed to setTimeout/setInterval', regex: /set(?:Timeout|Interval)\s*\(\s*['"`]/, severity: 'MEDIUM', cat: 'Obfuscation / Dynamic Exec', weight: 8 },
         { name: 'navigator.sendBeacon', regex: /navigator\.sendBeacon\s*\(/, severity: 'HIGH', cat: 'Exfiltration Sink', weight: 10 },
@@ -2166,15 +2255,16 @@ async function sendPrompt(text) {
         { name: 'WebSocket', regex: /new\s+WebSocket\s*\(/, severity: 'HIGH', cat: 'Network Sink', weight: 8 },
         // Bare eval only: obj.eval(...) is a library's own method, not the global eval
         // ...and not regex text in bundled grammars: eval(?:cmd)?, (ev|eval(x|y))
-        { name: 'eval()', regex: /(?<![.\w$|])eval\s*\((?!\?:|[^()|]{0,60}\|(?!\|))/, severity: 'CRITICAL', cat: 'Obfuscation / Dynamic Exec', weight: 20 },
+        // ...and not browserify's eval("require(...)") or Lottie's animation-expression eval
+        { name: 'eval()', ignoreAt: /^eval\s*\(\s*(['"])require\(/, ignoreNear: /\bexpression_function\b|\$bm_rt|goog\.(?:loadModuleFromSource_|hasBadLetScoping)\b|var c="es3"|Script\.prototype\.runIn\w{0,10}Context\s*=\s*function\s*\(\s*\)\s*\{\s*return eval\(this\.code\)/, regex: /(?<![.\w$|])eval\s*\((?!\?:|[^()|]{0,60}\|(?!\|))/, severity: 'CRITICAL', cat: 'Obfuscation / Dynamic Exec', weight: 20 },
         // ignoreAt: the bundler globalThis polyfill new Function("return this")() and Vue 3's
         // runtime template compiler new Function("Vue", code).
         // Also new Function("") / new Function(), the probe that tests whether the CSP allows eval.
         // ignoreNear: Lodash _.template's compiler, redux-devtools evalAction/evalMethod and the
         // setImmediate polyfill (which wraps a string callback).
-        { name: 'new Function()', regex: /new\s+Function\s*\(/, ignoreAt: /^new\s+Function\s*\(\s*(['"])return this\1\s*\)|^new\s+Function\s*\(\s*(['"])Vue\2|^new\s+Function\s*\(\s*(?:(['"])\3)?\s*\)/, ignoreNear: /__p\s*\+=|__j\.call|\bevalAction\b|\bevalMethod\b|\bsetImmediate\b/, severity: 'CRITICAL', cat: 'Obfuscation / Dynamic Exec', weight: 18 },
+        { name: 'new Function()', regex: /new\s+Function\s*\(/, ignoreAt: /^new\s+Function\s*\(\s*(['"])return this\1\s*\)|^new\s+Function\s*\(\s*(['"])Vue\2|^new\s+Function\s*\(\s*(?:(['"])\3)?\s*\)|^new\s+Function\s*\(\s*(['"])debugger;|^new\s+Function\s*\(\s*(['"])d\5\s*,\s*(['"])return \{/, ignoreNear: /__p\s*\+=|__j\.call|\bevalAction\b|\bevalMethod\b|\bsetImmediate\b|__wbg_newnoargs_\w{1,40}\s*=\s*function|\bdestructorsRef\b|methodCaller</, severity: 'CRITICAL', cat: 'Obfuscation / Dynamic Exec', weight: 18 },
         // On its own, decoding Base64 is routine (tokens, images); decoded literals are judged separately
-        { name: 'atob() Base64 Decode', regex: /(?<![.\w$])atob\s*\(/, severity: 'LOW', cat: 'Obfuscation Indicator', weight: 3 },
+        { name: 'atob() Base64 Decode', regex: /(?<![.\w$])atob\s*\(/, severity: 'LOW', cat: 'Obfuscation Indicator', weight: 1 },
         // Injecting the extension's own bundled file (src = runtime.getURL) is a lesser concern
         // than injecting remote or inline code
         // In the extension's own pages, adding a <script> tag just loads its own code
@@ -2184,7 +2274,7 @@ async function sendPrompt(text) {
         // Data-broker / research-panel metadata. Gated per file: needs a high-confidence term
         // (panalytics, clickstream, panelistId, data broker) or two different generic IDs, so a
         // UI component's panelId on its own doesn't count.
-        { name: 'Panel / clickstream metadata', regex: /(?<![\w$])(?:_\$)?(?:panel_?id|panelist_?id|partner_?id|distributor_?id|panalytics[\w$]{0,20}|click_?stream[\w$]{0,20}|data_?broker[\w$]{0,20})(?![\w$])/i,
+        { name: 'Panel / clickstream metadata', inStrings: true, regex: /(?<![\w$])(?:_\$)?(?:panel_?id|panelist_?id|partner_?id|distributor_?id|panalytics[\w$]{0,20}|click_?stream[\w$]{0,20}|data_?broker[\w$]{0,20})(?![\w$])/i,
           gate: (terms) => {
             const t = [...terms].map(x => x.toLowerCase().replace(/^_\$/, '').replace(/_/g, ''));
             if (t.some(x => /^(?:panalytics|clickstream|databroker|panelistid)/.test(x))) return true;
@@ -2193,7 +2283,7 @@ async function sendPrompt(text) {
           severity: 'HIGH', cat: 'Data Monetization', weight: 12 },
         // Printable-ASCII escapes only (\x20-\x7f, \u0020-\u007f): hidden strings like "\x68\x74\x74\x70".
         // Non-Latin text (Arabic, Russian locale strings) and Unicode regex ranges are not obfuscation.
-        { name: 'Hex/Unicode Escape Sequence', ignoreBefore: /\[(?:[^\]\\]|\\.){0,120}$/, regex: /(?:\\x[2-7][0-9a-fA-F]){5,512}|(?:\\u00[2-7][0-9a-fA-F]){4,512}/, severity: 'HIGH', cat: 'Obfuscation Indicator', weight: 14 }
+        { name: 'Hex/Unicode Escape Sequence', inStrings: true, ignoreBefore: /\[(?:[^\]\\]|\\.){0,120}$/, regex: /(?:\\x[2-7][0-9a-fA-F]){5,512}|(?:\\u00[2-7][0-9a-fA-F]){4,512}/, severity: 'HIGH', cat: 'Obfuscation Indicator', weight: 14 }
       ];
 
       let obfCount = 0;
@@ -2207,10 +2297,11 @@ async function sendPrompt(text) {
       const scoreOnce = (key, weight) => {
         if (scoredIndicators.has(key)) return;
         scoredIndicators.add(key);
-        score += isExpectedIndicator(key) ? Math.round(weight * EXPECTED_WEIGHT) : weight;
+        const exp = isExpectedIndicator(key);
+        addScore(key.startsWith('capability:') ? 'combination' : exp ? 'code (expected)' : 'code', key, exp ? Math.round(weight * EXPECTED_WEIGHT) : weight);
       };
       const TRACKER_SCORE_CAP = 30;   // max points from known tracker domains
-      const ENTROPY_SCORE_CAP = 18;   // max points from high-entropy literals
+      const ENTROPY_SCORE_CAP = 6;    // max points from high-entropy literals (weak evidence)
       const MAX_LISTED_PER_INDICATOR = 5; // per file, keeps huge bundles readable
       let trackerScore = 0;
       let entropyScore = 0;
@@ -2242,6 +2333,7 @@ async function sendPrompt(text) {
       const baseDir = opts.baseDir || '';
       const rel = (f) => (f.startsWith(baseDir) ? f.slice(baseDir.length) : f).replace(/^\.?\//, '');
       const roles = new Map();
+      const warGlobs = [];
       const setRole = (path, role) => { if (path && !roles.has(String(path).replace(/^\.?\//, ''))) roles.set(String(path).replace(/^\.?\//, ''), role); };
       if (manifest) {
         (manifest.content_scripts || []).forEach(cs => (cs.js || []).forEach(f => setRole(f, 'content script')));
@@ -2249,15 +2341,15 @@ async function sendPrompt(text) {
           setRole(manifest.background.service_worker, 'background');
           (manifest.background.scripts || []).forEach(f => setRole(f, 'background'));
         }
-        const warGlobs = [];
+        // An MV3 entry with no matches and no extension ids is reachable by no site
         (manifest.web_accessible_resources || []).forEach(w => {
+          if (w && typeof w === 'object' && Array.isArray(w.matches) && !w.matches.length && !(w.extension_ids || []).length) return;
           (typeof w === 'string' ? [w] : (w.resources || [])).forEach(r => {
             if (typeof r !== 'string') return;
             if (r.includes('*')) warGlobs.push(new RegExp('^' + r.replace(/^\.?\//, '').replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$'));
             else if (/\.m?js$/i.test(r)) setRole(r, 'web-accessible');
           });
         });
-        if (warGlobs.length) Object.keys(jsFiles).forEach(f => { if (warGlobs.some(g => g.test(rel(f)))) setRole(rel(f), 'web-accessible'); });
       }
       // Files injected at run time: executeScript({ files: [...] }) / insertCSS aside
       for (const content of Object.values(jsFiles)) {
@@ -2320,6 +2412,9 @@ async function sendPrompt(text) {
         }
       }
 
+      // Wildcard web-accessible entries ("js/*") go last: a file an extension page loads
+      // is that page's script, even if the folder is also exposed to sites
+      if (warGlobs.length) Object.keys(jsFiles).forEach(f => { if (warGlobs.some(g => g.test(rel(f)))) setRole(rel(f), 'web-accessible'); });
       const roleOf = (file) => roles.get(rel(file)) || null;
       const haveRoles = roles.size > 0;
       const PAGE_ROLES = new Set(['content script', 'web-accessible', 'injected into pages']);
@@ -2431,7 +2526,7 @@ async function sendPrompt(text) {
             trackerDomainsSeen.add(domain);
             const add = Math.min(trackerExpected ? 2 : 10, TRACKER_SCORE_CAP - trackerScore);
             trackerScore += add;
-            score += add;
+            addScore(trackerExpected ? 'tracker (expected)' : 'tracker', domain, add);
           }
         }
       };
@@ -2469,9 +2564,14 @@ async function sendPrompt(text) {
           if (trimmed.length < 300 && /^(\/\/|\/\*|\*)/.test(trimmed)) return;
           const colOf = (i) => (line.length > 200 ? i + 1 : null);
 
+          let strRanges = null; // computed once per line, only when a code pattern matches
           scanPatterns.forEach(pat => {
             pat.g.lastIndex = 0;
             for (const m of line.matchAll(pat.g)) {
+              if (!pat.inStrings) {
+                if (!strRanges) strRanges = stringRanges(line);
+                if (inRanges(strRanges, m.index)) continue;
+              }
               if (pat.ignoreAt && pat.ignoreAt.test(line.slice(m.index, m.index + 60))) continue;
               if (pat.ignoreNear && pat.ignoreNear.test(line.slice(Math.max(0, m.index - 300), m.index + m[0].length + 300))) continue;
               if (pat.ignoreBefore && pat.ignoreBefore.test(line.slice(Math.max(0, m.index - 130), m.index))) continue;
@@ -2597,9 +2697,9 @@ async function sendPrompt(text) {
             const ent = shannonEntropy(lit.length > 4096 ? lit.slice(0, 4096) : lit);
             if (ent <= 4.6) continue;
             obfCount++;
-            const add = Math.min(6, ENTROPY_SCORE_CAP - entropyScore);
+            const add = Math.min(2, ENTROPY_SCORE_CAP - entropyScore);
             entropyScore += add;
-            score += add;
+            addScore('code', 'High-entropy string', add);
             if (!canList(fileName, 'High-Entropy String')) continue;
             codeFindings.push({
               severity: 'MEDIUM',
@@ -2653,12 +2753,14 @@ async function sendPrompt(text) {
 
       // Other platforms referenced (scraping or activity tracking on those sites)
       if (platformsSeen.size) {
+        const expected = !!(profile && profile.surface && profile.surface.includes('platforms'));
         surfaceFindings.push({
-          severity: 'MEDIUM',
-          title: 'Builds links into other platforms',
-          detail: `The code references ${[...platformsSeen.keys()].join(', ')}. Unless the extension’s job involves those sites, that usually means scraping them or tracking your activity there.`
+          severity: 'LOW',
+          title: 'Names other platforms in its code',
+          detail: `The code builds links to ${[...platformsSeen.keys()].join(', ')}. That can be harmless (share buttons, site rules) or a sign of scraping those sites.`,
+          id: 'platforms', expected
         });
-        score += 5;
+        addScore('surface', 'Names other platforms', expected ? 0 : 3);
       }
 
       // Capability rules: per file first (strong evidence), then across the package
@@ -2765,6 +2867,7 @@ async function sendPrompt(text) {
         codeFindings,
         libraryReferences: Array.from(libraryRefs.values()),
         stats: { exfil: exfilCount, obf: obfCount },
+        scoreParts,
         store: opts.store || null,
         policyCheck: null
       };
@@ -3072,7 +3175,10 @@ async function sendPrompt(text) {
         const evidence = [];
         const seen = new Set();
         for (const t of topics) for (const e of t.evidence(report, sentence)) { if (!seen.has(e.text)) { seen.add(e.text); evidence.push(e); } }
-        claims.push({ sentence, topics: topics.map(t => t.label), verdict: evidence.length ? 'can' : 'not-seen', evidence: evidence.slice(0, 6) });
+        // If every piece of evidence is something its stated purpose needs, the promise isn't
+        // contradicted so much as qualified: an ad blocker has to see requests to block them.
+        const verdict = !evidence.length ? 'not-seen' : evidence.every(e => e.expected) ? 'expected' : 'can';
+        claims.push({ sentence, topics: topics.map(t => t.label), verdict, evidence: evidence.slice(0, 6) });
       }
       return { claims, checkedChars: String(text).length };
     }
@@ -3110,7 +3216,7 @@ async function sendPrompt(text) {
         ? pc.claims.map(c => `
           <li>
             <div class="finding-head"><span class="caption">${c.topics.length ? `About ${escapeHtml(c.topics.join(', '))}` : 'Promise'}</span>
-              <span class="sev ${c.verdict === 'can' ? 'verdict-can' : 'verdict-unseen'}">${c.verdict === 'can' ? 'The code can do this' : 'Not seen in the code'}</span></div>
+              <span class="sev ${c.verdict === 'can' ? 'verdict-can' : c.verdict === 'expected' ? 'tag-expected' : 'verdict-unseen'}">${c.verdict === 'can' ? 'The code can do this' : c.verdict === 'expected' ? (pur ? `Possible, but expected for ${escapeHtml(pur)}` : 'Possible, but expected for its purpose') : 'Not seen in the code'}</span></div>
             <blockquote class="claim-quote">${escapeHtml(c.sentence)}</blockquote>
             ${c.evidence.length
               ? `<ul class="claim-evidence">${c.evidence.map(e => `<li>${escapeHtml(e.text)}${e.expected && pur ? ` <span class="caption">(expected for ${escapeHtml(pur)})</span>` : ''}</li>`).join('')}</ul>`
@@ -3154,7 +3260,7 @@ async function sendPrompt(text) {
         a: (r.attackSurface || []).slice(0, 10).map(s => [cut(s.title, 70), si(s.severity), s.expected ? 1 : 0]),
         e: [...hosts].slice(0, 12),
         f: (r.codeFindings || []).filter(c => c.severity !== 'LOW').slice(0, 12).map(c => [cut(c.indicator, 60), si(c.severity), cut(c.file, 70), c.line, c.expected ? 1 : 0]),
-        o: r.policyCheck ? r.policyCheck.claims.slice(0, 4).map(c => [c.verdict === 'can' ? 1 : 0, cut(c.sentence, 140)]) : 0,
+        o: r.policyCheck ? r.policyCheck.claims.slice(0, 4).map(c => [c.verdict === 'can' ? 1 : c.verdict === 'expected' ? 2 : 0, cut(c.sentence, 140)]) : 0,
         st: r.store ? [r.store.dailyUsers, r.store.rating, r.store.ratingCount, String(r.store.lastUpdated || '').slice(0, 10), r.store.recommended ? 1 : 0, (r.store.authors || []).slice(0, 2).join(', ')] : 0
       };
     }
@@ -3182,7 +3288,7 @@ async function sendPrompt(text) {
         attackSurface: (Array.isArray(c.a) ? c.a : []).map(row => ({ title: String(row[0]), severity: sv(row[1]), detail: '', id: 'shared', expected: !!row[2] })),
         endpoints: (Array.isArray(c.e) ? c.e : []).map(row => ({ url: `https://${row[0]}`, domain: String(row[0]), isTracker: !!(row[1] & 1), trackerExpected: !!(row[1] & 2), platform: row[1] & 4 ? 'platform' : null, file: '' })),
         codeFindings: (Array.isArray(c.f) ? c.f : []).map(row => ({ indicator: String(row[0]), severity: sv(row[1]), file: String(row[2]), line: typeof row[3] === 'number' ? row[3] : '—', expected: !!row[4], category: '', snippet: '' })),
-        policyCheck: Array.isArray(c.o) ? { claims: c.o.map(row => ({ sentence: String(row[1]), topics: [], verdict: row[0] ? 'can' : 'not-seen', evidence: [] })) } : null,
+        policyCheck: Array.isArray(c.o) ? { claims: c.o.map(row => ({ sentence: String(row[1]), topics: [], verdict: row[0] === 1 ? 'can' : row[0] === 2 ? 'expected' : 'not-seen', evidence: [] })) } : null,
         store: Array.isArray(c.st) ? { dailyUsers: c.st[0], rating: c.st[1], ratingCount: c.st[2], lastUpdated: c.st[3] || null, recommended: !!c.st[4], authors: c.st[5] ? String(c.st[5]).split(', ') : [] } : null
       };
     }
@@ -3253,7 +3359,7 @@ async function sendPrompt(text) {
           alsoIn: Array.isArray(c.alsoIn) ? c.alsoIn.map(f => str(f)) : undefined, expected: c.expected === true, nearUrl: str(c.nearUrl) || null, decoded: str(c.decoded) || null })),
         libraryReferences: [],
         store: r.store && typeof r.store === 'object' ? { source: 'addons.mozilla.org', url: str(r.store.url) || null, name: str(r.store.name), version: str(r.store.version), authors: (r.store.authors || []).map(a => str(a)).filter(Boolean), dailyUsers: num(r.store.dailyUsers), rating: num(r.store.rating), ratingCount: num(r.store.ratingCount), created: str(r.store.created) || null, lastUpdated: str(r.store.lastUpdated) || null, recommended: r.store.recommended === true, integrity: str(r.store.integrity) || null } : null,
-        policyCheck: r.policyCheck && Array.isArray(r.policyCheck.claims) ? { claims: arr(r.policyCheck.claims).map(c => ({ sentence: str(c.sentence), topics: (c.topics || []).map(t => str(t)), verdict: c.verdict === 'can' ? 'can' : 'not-seen', evidence: arr(c.evidence).map(e => ({ text: str(e.text), expected: e.expected === true })) })) } : null,
+        policyCheck: r.policyCheck && Array.isArray(r.policyCheck.claims) ? { claims: arr(r.policyCheck.claims).map(c => ({ sentence: str(c.sentence), topics: (c.topics || []).map(t => str(t)), verdict: ['can', 'expected'].includes(c.verdict) ? c.verdict : 'not-seen', evidence: arr(c.evidence).map(e => ({ text: str(e.text), expected: e.expected === true })) })) } : null,
         shared: true
       };
     }
@@ -3413,7 +3519,7 @@ async function sendPrompt(text) {
             ``,
             `## Their Words Against Their Code (${r.policyCheck.claims.length})`,
             ...(r.policyCheck.claims.length ? r.policyCheck.claims.map(c => [
-              `- **${c.verdict === 'can' ? 'The code can do this' : 'Not seen in the code'}** (about ${c.topics.join(', ')})`,
+              `- **${c.verdict === 'can' ? 'The code can do this' : c.verdict === 'expected' ? 'Possible, but expected for its stated purpose' : 'Not seen in the code'}** (about ${c.topics.join(', ')})`,
               `  > ${c.sentence}`,
               ...c.evidence.map(e => `  - ${e.text}${e.expected ? ' (expected for its stated purpose)' : ''}`)
             ].join('\n')) : ['No checkable promises found in the pasted text.'])
