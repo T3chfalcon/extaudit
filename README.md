@@ -57,6 +57,8 @@ When the pieces of a risky combination only appear in separate files, ExtAudit l
 
 ## Credits
 
-Built by [@T3chFalcon](https://x.com/T3chFalcon). More at [tomiwa-falade.com](https://tomiwa-falade.com).
+Built by [@T3chFalcon](https://x.com/T3chFalcon). More work at [tomiwa-falade.com/research](https://tomiwa-falade.com/research).
+
+Sponsored by [Prynoid](https://prynoid.com).
 
 Fonts: [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next) and [IBM Plex Mono](https://github.com/IBM/plex), under the SIL Open Font License 1.1 (see `licenses/`). [JSZip](https://stuk.github.io/jszip/) is MIT or GPLv3.
