@@ -825,7 +825,8 @@
     // Exact hosts only: github.com pages are references, but api.github.com and
     // raw.githubusercontent.com can carry real data and stay as endpoints.
     const LIBRARY_REF_EXACT = new Set(['github.com', 'gitlab.com', 'bitbucket.org', 'stackoverflow.com', 'tinyurl.com', 'goo.gl', 'bit.ly', 'git.io',
-      'gist.github.com', 'w3c.github.io', 'developer.chrome.com', 'developers.google.com', 'groups.google.com', 'code.google.com', 'issues.chromium.org']);
+      'gist.github.com', 'w3c.github.io', 'developer.chrome.com', 'developers.google.com', 'groups.google.com', 'code.google.com', 'issues.chromium.org',
+      'registry.npmjs.org']);
 
     // Hosts that can't be real servers: reserved test TLDs, placeholder domains and local addresses
     function isReservedHost(host) {
@@ -838,12 +839,13 @@
       return /(^|\.)reddit\.com$/.test(u.hostname) && /^\/r\/[^/]+\/comments\//.test(u.pathname);
     }
 
-    // Path-scoped framework docs & error decoders (formatjs.io/docs/*, redux*.js.org/Errors*)
+    // Path-scoped framework docs & error decoders (formatjs.io/docs/*, redux*.js.org/Errors*, momentjs.com/guides/*)
     function isFrameworkDocLink(u) {
       const h = u.hostname.toLowerCase();
       const p = u.pathname;
       if (/(^|\.)formatjs\.io$/.test(h) && /^\/docs(\/|$)/i.test(p)) return true;
-      if (/(^|\.)redux(?:-toolkit)?\.js\.org$/.test(h) && /^\/errors(\/|$)/i.test(p)) return true;
+      if (/(^|\.)redux(?:-toolkit)?\.js\.org$/.test(h) && /^\/(?:errors|api-reference)(\/|$)/i.test(p)) return true;
+      if (/(^|\.)momentjs\.com$/.test(h) && /^\/(?:guides|timezone\/docs)(\/|$)/i.test(p)) return true;
       return false;
     }
 
@@ -852,6 +854,7 @@
       const h = u.hostname.toLowerCase();
       const p = u.pathname;
       if (h === 'play.google.com' && /^\/store(\/|$)/i.test(p)) return true;
+      if (h === 'apps.apple.com') return true;
       if (h === 'chrome.google.com' && /^\/webstore(\/|$)/i.test(p)) return true;
       if (h === 'chromewebstore.google.com') return true;
       if (h === 'microsoftedge.microsoft.com' && /^\/addons(\/|$)/i.test(p)) return true;
@@ -1384,7 +1387,8 @@
       'segment.io', 'segment.com', 'amplitude.com', 'sentry.io', 'hotjar.com',
       'clarity.ms', 'facebook.net', 'connect.facebook.net', 'posthog.com', 'datadoghq.com',
       'fullstory.com', 'heap.io', 'intercom.io', 'branch.io', 'adjust.com', 'appsflyer.com',
-      'launchdarkly.com'
+      'launchdarkly.com',
+      'ct.pinterest.com', 'tr.snapchat.com', 'analytics.tiktok.com', 'px.ads.linkedin.com', 'bat.bing.com'
     ];
 
     // Curated third-party telemetry, analytics, error-tracking and feature-flag SDK domains.
@@ -1428,6 +1432,8 @@
       { suffix: 'datadoghq.eu', name: 'Datadog', kind: 'observability' },
       { suffix: 'browser-intake-datadoghq.com', name: 'Datadog', kind: 'observability' },
       { suffix: 'browser-intake-datadoghq.eu', name: 'Datadog', kind: 'observability' },
+      { suffix: 'datadoghq-browser-agent.com', name: 'Datadog', kind: 'observability' },
+      { suffix: 'datad0g-browser-agent.com', name: 'Datadog', kind: 'observability' },
       { suffix: 'bugsnag.com', name: 'Bugsnag', kind: 'observability' },
       { suffix: 'rollbar.com', name: 'Rollbar', kind: 'observability' },
       { suffix: 'newrelic.com', name: 'New Relic', kind: 'observability', blocklistCommon: true },
@@ -2444,7 +2450,7 @@ async function sendPrompt(text) {
         keywords: /\b(ad-?\s?block\w*|\w+block|ads? (?:remover|free|skip\w*)|block\w* (?:ads|pop-?ups|annoyances)|content (?:blocker|filter)|wide-spectrum|pop-?up block\w*|filter lists?)\b/i,
         permHints: ['declarativeNetRequest', 'webRequestBlocking'],
         why: 'An ad blocker sees every request to decide what to block, runs small scripts in pages to hide elements, and downloads filter lists.',
-        perms: ['downloads', 'declarativeNetRequest', 'declarativeNetRequestFeedback', 'declarativeNetRequestWithHostAccess', 'webRequest', 'webRequestBlocking', 'webNavigation', 'tabs', 'scripting', 'storage', 'unlimitedStorage', 'contextMenus', 'alarms', 'privacy', 'cookies', 'file:///*', 'management', 'browsingData', ...BROAD_HOSTS],
+        perms: ['downloads', 'declarativeNetRequest', 'declarativeNetRequestFeedback', 'declarativeNetRequestWithHostAccess', 'webRequest', 'webRequestBlocking', 'webNavigation', 'tabs', 'scripting', 'userScripts', 'storage', 'unlimitedStorage', 'contextMenus', 'alarms', 'privacy', 'cookies', 'file:///*', 'management', 'browsingData', ...BROAD_HOSTS],
         indicators: ['Traffic listener (webRequest)', 'Navigation listener', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Remote-updated network rules', 'tabs.query', 'document.cookie read', 'Keystroke listener', 'eval()', 'new Function()', 'Screenshot of visible tab', 'cookies.getAll', 'cookies.get', 'Lists installed extensions', 'Fingerprinting API', ...NETWORK],
         surface: ['war', 'all-frames', 'document-start', 'persistent', 'main-world', 'incognito', 'platforms'],
         trackersExpected: true,
@@ -2473,7 +2479,7 @@ async function sendPrompt(text) {
       },
       spoofer: {
         label: 'user-agent or fingerprint spoofer', article: 'a', short: 'spoofer',
-        keywords: /\b(user-?\s?agent|spoof\w*|fingerprint\w*|canvas (?:blocker|defender|protect\w*)|webrtc|pretend to be|mask\w*|impersonat\w*)\b/i,
+        keywords: /\b(user[- ]?agent|spoof\w*|anti-?fingerprint\w*|fingerprint\w*|canvas (?:blocker|defender|protect\w*)|webrtc)\b/i,
         permHints: [],
         why: 'A spoofer changes what websites learn about your browser, by rewriting request headers and overriding browser APIs inside pages.',
         perms: ['declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'webRequest', 'webRequestBlocking', 'privacy', 'scripting', 'storage', 'tabs', 'contextMenus', ...BROAD_HOSTS],
@@ -2501,10 +2507,10 @@ async function sendPrompt(text) {
       },
       wallet: {
         label: 'crypto wallet', article: 'a', short: 'crypto wallet',
-        keywords: /\b(wallets?|crypto\w*|ethereum|web3|bitcoin|solana|nfts?|defi|blockchain|tokens? swap)\b/i,
+        keywords: /\b(crypto\s*wallets?|web3\s*wallets?|wallets?|crypto\w*|ethereum|web3|metamask|phantom|rabby|keplr|bitcoin|solana|nfts?|defi|blockchain|tokens? swap)\b/i,
         permHints: [],
         why: 'A crypto wallet injects a provider into web pages so sites can ask it to sign transactions, and talks to blockchain services.',
-        perms: ['storage', 'unlimitedStorage', 'tabs', 'activeTab', 'scripting', 'notifications', 'alarms', 'clipboardWrite', 'clipboardRead', 'offscreen', 'sidePanel', 'identity', 'webRequest', 'webRequestBlocking', 'cookies', 'file:///*', ...BROAD_HOSTS],
+        perms: ['storage', 'unlimitedStorage', 'tabs', 'activeTab', 'scripting', 'notifications', 'alarms', 'clipboardWrite', 'clipboardRead', 'offscreen', 'sidePanel', 'webRequest', 'webRequestBlocking', 'file:///*', 'ws://*/*', 'wss://*/*', '*://*.eth/', '*://*.eth/*', ...BROAD_HOSTS],
         indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', 'Clipboard read', ...NETWORK],
         surface: ['all-frames', 'document-start', 'war'],
         caps: {
@@ -2606,7 +2612,7 @@ async function sendPrompt(text) {
         permHints: ['theme'],
         why: 'A styling tool changes how pages look, which means running code or CSS in every page you open.',
         perms: ['scripting', 'storage', 'tabs', 'activeTab', 'contextMenus', 'alarms', ...BROAD_HOSTS],
-        indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
+        indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', '2D Canvas pixel read (brightness/color analysis)', ...NETWORK],
         surface: ['all-frames', 'document-start', 'war'],
         caps: {
           harvest: { uses: 'Runs code in each page to restyle it.', check: 'Page content is not sent out.' }
@@ -2737,11 +2743,29 @@ async function sendPrompt(text) {
 
       let score = 0;
       // Every point added to the score, with its reason: [group, label, points]
+      // Cap cumulative [EXPECTED] permissions and total [EXPECTED]/weak contributions so
+      // legitimate, heavily-permissioned extensions (like password managers) cannot cross
+      // into CRITICAL (75+) without serious unexplained behavior.
+      const EXPECTED_PERM_SCORE_CAP = 18;
+      const EXPECTED_TOTAL_CAP = 32;
+      let expectedPermScore = 0;
+      let expectedTotalScore = 0;
       const scoreParts = [];
       const addScore = (group, label, points) => {
         if (!points) return;
-        score += points;
-        scoreParts.push([group, label, points]);
+        let pts = points;
+        const isExpGroup = group.endsWith('(expected)') || group === 'combination (weak)';
+        if (group === 'permission (expected)') {
+          pts = Math.min(pts, Math.max(0, EXPECTED_PERM_SCORE_CAP - expectedPermScore));
+        }
+        if (isExpGroup) {
+          pts = Math.min(pts, Math.max(0, EXPECTED_TOTAL_CAP - expectedTotalScore));
+        }
+        if (pts <= 0) return;
+        if (group === 'permission (expected)') expectedPermScore += pts;
+        if (isExpGroup) expectedTotalScore += pts;
+        score += pts;
+        scoreParts.push([group, label, pts]);
       };
 
       // Stated purpose: chosen by the user, or detected from the extension's own name,
@@ -2821,14 +2845,18 @@ async function sendPrompt(text) {
             permFindings.push({ permission: p, severity: rule.severity, desc: rule.desc, expected });
             addScore(expected ? 'permission (expected)' : 'permission', p, expected ? Math.round(rule.weight * EXPECTED_WEIGHT) : rule.weight);
           } else if (/^https?:\/\/\*\./.test(p) || p.includes('*')) {
+            const expected = isExpectedPerm(p);
             permFindings.push({
               permission: p,
               severity: 'MEDIUM',
-              desc: 'Wildcard host pattern granting access to multiple subdomains or paths.'
+              desc: 'Wildcard host pattern granting access to multiple subdomains or paths.',
+              expected
             });
             // Many site-specific patterns (one per country domain) are one decision, not 200
-            const used = scoreParts.filter(x => x[0] === 'permission' && x[1] === 'host patterns').reduce((a, x) => a + x[2], 0);
-            addScore('permission', 'host patterns', Math.min(6, WILDCARD_SCORE_CAP - used));
+            const grp = expected ? 'permission (expected)' : 'permission';
+            const used = scoreParts.filter(x => (x[0] === 'permission' || x[0] === 'permission (expected)') && x[1] === 'host patterns').reduce((a, x) => a + x[2], 0);
+            const rawAdd = Math.min(6, WILDCARD_SCORE_CAP - used);
+            addScore(grp, 'host patterns', expected ? Math.round(rawAdd * EXPECTED_WEIGHT) : rawAdd);
           }
         });
 
@@ -3097,11 +3125,12 @@ async function sendPrompt(text) {
       // fetch() in 20 places scores 100, and pretty-printed code scores far higher
       // than the same code minified onto one line.
       const scoredIndicators = new Set();
-      const scoreOnce = (key, weight) => {
+      const scoreOnce = (key, weight, groupOverride = null) => {
         if (scoredIndicators.has(key)) return;
         scoredIndicators.add(key);
         const exp = isExpectedIndicator(key);
-        addScore(key.startsWith('capability:') ? 'combination' : exp ? 'code (expected)' : 'code', key, exp ? Math.round(weight * EXPECTED_WEIGHT) : weight);
+        const group = groupOverride || (key.startsWith('capability:') ? 'combination' : exp ? 'code (expected)' : 'code');
+        addScore(group, key, (!groupOverride && exp) ? Math.round(weight * EXPECTED_WEIGHT) : weight);
       };
       const TRACKER_SCORE_CAP = 30;   // max points from known tracker domains
       const ENTROPY_SCORE_CAP = 6;    // max points from high-entropy literals (weak evidence)
@@ -3121,6 +3150,7 @@ async function sendPrompt(text) {
       // Global copies of each pattern so every occurrence on a minified line is found
       const scanPatterns = sinkPatterns.map(p => ({ ...p, g: new RegExp(p.regex.source, p.regex.flags.replace('g', '') + 'g') }));
       const libraryRefs = new Map();
+      const filterListRefs = new Map(); // URLs found inside static ad-blocker rulesets/filters (not outbound)
 
       // Which indicators each file contains, plus exact locations for bundler-aware co-location
       const fileIndicators = new Map();
@@ -3241,6 +3271,14 @@ async function sendPrompt(text) {
         return !UI_NAME.test(rel(file));
       };
 
+      // Static filter-list / ruleset directories in ad blockers (e.g. uBO Lite rulesets/scripting/*)
+      // carry blocked domains and consent-rejection payloads rather than outbound extension telemetry.
+      const isAdblockRulesetFile = (fileName) => {
+        if (purposeId !== 'adblock') return false;
+        const p = rel(fileName).replace(/\\/g, '/').toLowerCase();
+        return /(?:^|\/)(?:rulesets|filters|web_accessible_resources)\//.test(p);
+      };
+
       // Standard Base64-encoded ASN.1 SubjectPublicKeyInfo (SPKI) public key prefixes
       // (embedded for crypto.subtle.importKey signature verification — public by design).
       const SPKI_PUBLIC_KEY_PREFIXES = [
@@ -3252,6 +3290,21 @@ async function sendPrompt(text) {
         'MCowBQYDK2VwAyEA'                         // Ed25519
       ];
       const isSpkiPublicKey = (s) => SPKI_PUBLIC_KEY_PREFIXES.some(p => s.startsWith(p));
+
+      // Base64-encoded Protobuf FileDescriptorProto schema blobs (contain `.proto` alongside
+      // standard Protobuf package/syntax markers like `google.protobuf`, `buf.validate`, `proto2`/`proto3`).
+      const isProtobufDescriptor = (s) => {
+        if (s.length < 24 || /[^A-Za-z0-9+/=_-]/.test(s)) return false;
+        let b = s.replace(/-/g, '+').replace(/_/g, '/');
+        if (b.length % 4 === 1) return false;
+        while (b.length % 4) b += '=';
+        let bin;
+        try { bin = atob(b.length > 4096 ? b.slice(0, 4096) : b); } catch (_) { return false; }
+        if (!/\.proto\b/i.test(bin)) return false;
+        return /(?:google[./]protobuf|buf[./]validate|\bproto[23]\b)/i.test(bin);
+      };
+
+      const CONSENT_JSON_RE = /\b(?:consent|cookie|gdpr|ccpa|opt[-_]?out|analytics|marketing|advertising|functional|necessary|essential|preferences|purposes|reject|deny|decline|allow|accepted|categories|vendors|tcf|cmp)\b/i;
 
       // Character-set tables like "ABCDEFGHIJ…0123456789+/" are high-entropy but not secrets
       const looksLikeAlphabet = (s) => {
@@ -3329,6 +3382,12 @@ async function sendPrompt(text) {
         let parsed;
         try { parsed = new URL(u); } catch (_) { return; }
         const domain = parsed.hostname.toLowerCase();
+        // URLs inside static ad-blocker filter lists/rulesets are blocked targets, not
+        // outbound endpoints or telemetry SDK connections.
+        if (isAdblockRulesetFile(fileName)) {
+          if (!filterListRefs.has(u)) filterListRefs.set(u, { url: u, domain, file: fileName, why: 'filter list / blocklist entry' });
+          return;
+        }
         const setAside = epExtra.comment ? 'link in a code comment'
           : isReservedHost(domain) ? 'reserved name that never resolves'
           : isAppStoreOrOsLink(parsed) ? 'app store or OS upgrade link'
@@ -3407,10 +3466,18 @@ async function sendPrompt(text) {
       const resolvedExtName = resolveI18n(manifest?.name, manifest, opts.locales);
       const firstPartyDomains = deriveFirstPartyDomains(manifest, opts, endpointMap, resolvedExtName);
 
+      // Detect whether any file in the extension uses active WebGL GPU or AudioContext
+      // fingerprinting, so dark-mode / styling tools using 2D Canvas getImageData for
+      // brightness analysis can be distinguished cleanly.
+      const hasActiveGpuOrAudioFp = fileEntries.some(([, src]) =>
+        /\b(?:WEBGL_debug_renderer_info|UNMASKED_VENDOR_WEBGL|UNMASKED_RENDERER_WEBGL)\b|\b(?:new\s+)?(?:webkit)?OfflineAudioContext\s*\(/.test(src));
+
       // Pass 2: sink, secret, obfuscation and gated-pattern scan
       for (const [fileName, content] of fileEntries) {
         const lines = lineCache.get(fileName);
         const starts = fileLineStarts.get(fileName);
+        const adblockRuleset = isAdblockRulesetFile(fileName);
+        const adblockCookieRuleset = adblockRuleset && /(?:cookie|consent|annoyance)/i.test(fileName);
 
         const pageCode = inPageContext(fileName);
         const fileRole = roleOf(fileName) || (haveRoles ? (UI_NAME.test(rel(fileName)) ? 'extension page (by file name)' : 'unknown, judged as page code') : null);
@@ -3478,6 +3545,15 @@ async function sendPrompt(text) {
               if (pat.name === 'Device / GPU Fingerprinting' && pageCode) {
                 severity = 'HIGH';
                 weight = 12;
+              }
+              // Dark-mode / page-styling tools use 2D Canvas getImageData to measure page
+              // brightness/color; mark as [EXPECTED] LOW unless paired with GPU/audio FP.
+              if (purposeId === 'appearance' && pat.name === 'Fingerprinting API' && /^\.getImageData\s*\(/.test(m[0]) && !hasActiveGpuOrAudioFp) {
+                severity = 'LOW';
+                indicator = '2D Canvas pixel read (brightness/color analysis)';
+                weight = 1;
+                feedsCapabilities = false;
+                benignDowngrade = true;
               }
               if (pat.pageOnly && !pageCode && !benignDowngrade) {
                 severity = 'LOW';
@@ -3564,6 +3640,10 @@ async function sendPrompt(text) {
             const dec = decodeBase64Text(lit);
             const kind = dec ? classifyDecoded(dec.text) : null;
             if (kind) {
+              // Skip Base64-encoded consent-rejection JSON inside ad-blocker cookie-annoyance rulesets
+              if (adblockRuleset && kind.indicator === 'Encoded JSON (Base64)' && (adblockCookieRuleset || CONSENT_JSON_RE.test(dec.text))) {
+                continue;
+              }
               const loc = { line: idx + 1, offset: starts[idx] + m.index, endOffset: starts[idx] + m.index + m.length };
               if (!kind.info) {
                 if (kind.obf) obfCount++; else exfilCount++;
@@ -3591,7 +3671,9 @@ async function sendPrompt(text) {
               continue;
             }
 
-            if (lit.startsWith('http') || looksLikeAlphabet(lit) || isSpkiPublicKey(lit)) continue;
+            if (lit.startsWith('http') || looksLikeAlphabet(lit) || isSpkiPublicKey(lit) || isProtobufDescriptor(lit) || /^sha(?:256|384|512)-[A-Za-z0-9+/=]+$/.test(lit)) continue;
+            // Skip Base64 consent-rejection payloads in ad-blocker cookie-annoyance rulesets
+            if (adblockCookieRuleset && dec && CONSENT_JSON_RE.test(dec.text)) continue;
             // snake_case message keys (3+ underscores) are i18n identifiers, not secrets
             if ((lit.match(/_/g) || []).length >= 3) continue;
             // Already reported by the secret patterns (API keys, tokens): don't list twice
@@ -3789,7 +3871,9 @@ async function sendPrompt(text) {
         const purposeNote = profile && profile.caps[rule.id] ? profile.caps[rule.id] : null;
         capabilities.push({ id: rule.id, title: rule.title, severity, desc: rule.desc, scope, files, evidence, expected: !!purposeNote, purposeNote, crossFile, distantInFile, weak });
         const w = weak ? 1 : CAP_WEIGHT[severity];
-        scoreOnce('capability:' + rule.id, purposeNote ? Math.round(w * EXPECTED_WEIGHT) : w);
+        const capPts = purposeNote ? Math.round(w * EXPECTED_WEIGHT) : w;
+        const capGroup = purposeNote ? 'combination (expected)' : weak ? 'combination (weak)' : 'combination';
+        scoreOnce('capability:' + rule.id, capPts, capGroup);
       }
       const sevRank = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
       // Beyond the stated purpose first, then by severity
@@ -3861,6 +3945,7 @@ async function sendPrompt(text) {
         endpoints: Array.from(endpointMap.values()),
         codeFindings,
         libraryReferences: Array.from(libraryRefs.values()),
+        filterListEntries: Array.from(filterListRefs.values()),
         stats: { exfil: exfilCount, obf: obfCount },
         scoreParts,
         store: opts.store || null,
@@ -3995,6 +4080,17 @@ async function sendPrompt(text) {
         : empty('No exposed resources, external messaging or weak content security policy.');
 
       const refs = report.libraryReferences || [];
+      const flRefs = report.filterListEntries || [];
+      const flHtml = flRefs.length ? `
+          <li>
+            <details>
+              <summary class="caption" style="cursor: pointer; min-height: 44px; display: list-item; padding-block: var(--s-2)">${plural(flRefs.length, 'filter list / blocklist entry', 'filter list / blocklist entries')} in static ad-blocker rulesets (not outbound endpoints, not scored)</summary>
+              <ul class="findings" style="margin-top: var(--s-3); gap: var(--s-2)">
+                ${flRefs.slice(0, 100).map(r => `<li><div class="where">${escapeHtml(r.url)}</div><div class="caption">Static ruleset entry in ${escapeHtml(r.file)}</div></li>`).join('')}
+                ${flRefs.length > 100 ? `<li class="caption">…and ${flRefs.length - 100} more filter list entries not shown.</li>` : ''}
+              </ul>
+            </details>
+          </li>` : '';
       const refsHtml = refs.length ? `
           <li>
             <details>
@@ -4011,7 +4107,7 @@ async function sendPrompt(text) {
             <div class="where">${escapeHtml(ep.url)}</div>
             <div class="caption">Found in ${escapeHtml(ep.file)}</div>
           </li>`).join('')
-        : empty('No hard-coded URLs. That doesn’t rule out addresses built at run time.')) + refsHtml;
+        : empty('No hard-coded URLs. That doesn’t rule out addresses built at run time.')) + flHtml + refsHtml;
 
       document.getElementById('list-code-findings').innerHTML = report.codeFindings.length
         ? report.codeFindings.map((c, i) => `
@@ -4569,6 +4665,13 @@ async function sendPrompt(text) {
             `## Library and Documentation Links Set Aside (${refs.length})`,
             `XML namespaces, framework docs, licence/repo pages and app store or OS links. Not scored.`,
             ...refs.map(e => `- ${mdCode(e.url)} (${e.file})`)
+          ] : []),
+          ...((r.filterListEntries || []).length ? [
+            ``,
+            `## Filter List / Blocklist Entries (${r.filterListEntries.length})`,
+            `Domains found inside static ad-blocker rulesets and filter lists (blocked targets, not outbound endpoints). Not scored.`,
+            ...r.filterListEntries.slice(0, 50).map(e => `- ${mdCode(e.url)} (${e.file})`),
+            ...(r.filterListEntries.length > 50 ? [`- …and ${r.filterListEntries.length - 50} more entries`] : [])
           ] : [])
         ].join('\n');
         triggerDownload(`extaudit-report-${Date.now()}.md`, md, 'text/markdown');
