@@ -813,10 +813,10 @@
     // licence and repo links. Listed separately so real endpoints stay on top.
     const LIBRARY_REF_SUFFIXES = [
       'w3.org', 'xmlns.com', 'purl.org', 'schema.org', 'ogp.me',
-      'vuejs.org', 'react.dev', 'reactjs.org', 'fb.me', 'svelte.dev', 'angular.io', 'angular.dev',
+      'vuejs.org', 'react.dev', 'reactjs.org', 'reactrouter.com', 'fb.me', 'svelte.dev', 'angular.io', 'angular.dev',
       'developer.mozilla.org', 'mdn.io', 'tc39.es', 'whatwg.org', 'ecma-international.org',
       'nodejs.org', 'npmjs.com', 'npms.io', 'lodash.com', 'jquery.com', 'getbootstrap.com',
-      'meyerweb.com', 'opensource.org', 'creativecommons.org', 'apache.org', 'mozilla.org',
+      'meyerweb.com', 'opensource.org', 'mit-license.org', 'fsf.org', 'gnu.org', 'creativecommons.org', 'apache.org', 'mozilla.org',
       'fontawesome.com', 'feross.org', 'webpack.js.org', 'vitejs.dev', 'babeljs.io', 'tailwindcss.com',
       // issue trackers, standards and references cited in code
       'chromium.org', 'crbug.com', 'searchfox.org', 'wikipedia.org', 'ietf.org', 'rfc-editor.org', 'unicode.org',
@@ -824,18 +824,54 @@
     ];
     // Exact hosts only: github.com pages are references, but api.github.com and
     // raw.githubusercontent.com can carry real data and stay as endpoints.
-    const LIBRARY_REF_EXACT = new Set(['github.com', 'gitlab.com', 'bitbucket.org', 'stackoverflow.com', 'tinyurl.com', 'goo.gl', 'bit.ly',
+    const LIBRARY_REF_EXACT = new Set(['github.com', 'gitlab.com', 'bitbucket.org', 'stackoverflow.com', 'tinyurl.com', 'goo.gl', 'bit.ly', 'git.io',
       'gist.github.com', 'w3c.github.io', 'developer.chrome.com', 'developers.google.com', 'groups.google.com', 'code.google.com', 'issues.chromium.org']);
 
-    // Hosts that can't be real servers: reserved test TLDs and local addresses
+    // Hosts that can't be real servers: reserved test TLDs, placeholder domains and local addresses
     function isReservedHost(host) {
-      return /(^|\.)(invalid|test|example|localhost|local)$/.test(host) || /^example\.(com|org|net)$/.test(host)
+      return /(^|\.)(invalid|test|example|localhost|local)$/.test(host) || /(^|\.)example\.(com|org|net)$/.test(host)
         || /^(127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\])$/.test(host);
     }
 
     // Forum and issue-tracker threads cited in code (reddit.com/r/x/comments/...)
     function isDiscussionLink(u) {
       return /(^|\.)reddit\.com$/.test(u.hostname) && /^\/r\/[^/]+\/comments\//.test(u.pathname);
+    }
+
+    // Path-scoped framework docs & error decoders (formatjs.io/docs/*, redux*.js.org/Errors*)
+    function isFrameworkDocLink(u) {
+      const h = u.hostname.toLowerCase();
+      const p = u.pathname;
+      if (/(^|\.)formatjs\.io$/.test(h) && /^\/docs(\/|$)/i.test(p)) return true;
+      if (/(^|\.)redux(?:-toolkit)?\.js\.org$/.test(h) && /^\/errors(\/|$)/i.test(p)) return true;
+      return false;
+    }
+
+    // App store listings and OS upgrade pages (static user-facing links, not API endpoints)
+    function isAppStoreOrOsLink(u) {
+      const h = u.hostname.toLowerCase();
+      const p = u.pathname;
+      if (h === 'play.google.com' && /^\/store(\/|$)/i.test(p)) return true;
+      if (h === 'chrome.google.com' && /^\/webstore(\/|$)/i.test(p)) return true;
+      if (h === 'chromewebstore.google.com') return true;
+      if (h === 'microsoftedge.microsoft.com' && /^\/addons(\/|$)/i.test(p)) return true;
+      if (/(^|\.)microsoft\.com$/.test(h) && /^\/(?:[a-z]{2}-[a-z]{2}\/)?windows(?:[-/\d]|$)/i.test(p)) return true;
+      if (/(^|\.)apple\.com$/.test(h) && /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?macos(?:[-/\d]|$)/i.test(p)) return true;
+      return false;
+    }
+
+    // Fast local check for `/* ... */` block comments around a URL match on long minified
+    // lines (>= 4000 chars) where full-line blockCommentRanges scanning is skipped.
+    function inMinifiedBlockComment(line, idx) {
+      const winStart = Math.max(0, idx - 2000);
+      const before = line.slice(winStart, idx);
+      const lastOpen = before.lastIndexOf('/*');
+      if (lastOpen < 0) return false;
+      const lastClose = before.lastIndexOf('*/');
+      if (lastClose > lastOpen) return false;
+      // Confirm the opening `/*` isn't inside a string literal and closes within 2000 chars
+      const after = line.slice(idx, Math.min(line.length, idx + 2000));
+      return after.includes('*/');
     }
 
     // Where string literals sit in one line, so code patterns don't match text: filter-rule
@@ -918,6 +954,408 @@
       return LIBRARY_REF_SUFFIXES.some(h => hostname === h || hostname.endsWith('.' + h));
     }
 
+    // Registrable domain (eTLD+1) helper for comparing cookies.get/getAll targets against
+    // the extension's own first-party domains (e.g. www.expressvpn.com -> expressvpn.com).
+    const TWO_PART_TLDS = new Set([
+      'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'com.au', 'net.au', 'org.au', 'co.nz',
+      'co.jp', 'ne.jp', 'or.jp', 'com.br', 'com.mx', 'com.cn', 'com.hk', 'com.sg',
+      'com.tw', 'co.in', 'co.kr', 'co.za', 'co.il', 'com.tr', 'com.ua', 'com.pl',
+      'com.ar', 'com.co', 'com.my', 'com.ph', 'com.vn', 'co.id', 'co.th'
+    ]);
+    function registrableDomain(host) {
+      const h = String(host || '').trim().toLowerCase().replace(/^\.+|\.+$/g, '');
+      const parts = h.split('.').filter(Boolean);
+      if (parts.length <= 2) return h;
+      const last2 = parts.slice(-2).join('.');
+      if (TWO_PART_TLDS.has(last2) && parts.length >= 3) return parts.slice(-3).join('.');
+      return last2;
+    }
+
+    // Shared hosting, major platforms and generic web services that should never be
+    // inferred as an extension's own first-party domain (e.g. a GitHub homepage_url
+    // does not make github.com the extension's first-party cookie domain).
+    const GENERIC_HOSTING_DOMAINS = new Set([
+      'github.com', 'gitlab.com', 'bitbucket.org', 'sourceforge.net', 'mozilla.org',
+      'google.com', 'googleapis.com', 'googleusercontent.com', 'gstatic.com',
+      'microsoft.com', 'microsoftonline.com', 'live.com', 'apple.com', 'icloud.com',
+      'amazon.com', 'facebook.com', 'instagram.com', 'twitter.com', 'x.com',
+      'reddit.com', 'youtube.com', 'linkedin.com', 'discord.com', 'discord.gg',
+      'slack.com', 'paypal.com', 'stripe.com', 'cloudflare.com', 'amazonaws.com',
+      'cloudfront.net', 'azurewebsites.net', 'vercel.app', 'netlify.app', 'herokuapp.com',
+      'firebaseapp.com', 'web.app', 'pages.dev', 'workers.dev', 'npmjs.com', 'medium.com',
+      'patreon.com', 'ko-fi.com', 'buymeacoffee.com', 'wikipedia.org', 'okta.com',
+      'auth0.com', 'yahoo.com', 'ebay.com', 'shopify.com', 'tiktok.com', 'netflix.com',
+      'spotify.com', 'twitch.tv', 'steampowered.com'
+    ]);
+    const GENERIC_BRAND_WORDS = new Set([
+      'proxy', 'privacy', 'shield', 'guard', 'secure', 'security', 'safety', 'online',
+      'browser', 'helper', 'tools', 'manager', 'password', 'passwords', 'blocker',
+      'adblock', 'cookie', 'cookies', 'cleaner', 'reader', 'writer', 'editor', 'wallet',
+      'crypto', 'coupon', 'coupons', 'shopping', 'price', 'deals', 'video', 'audio',
+      'music', 'media', 'downloader', 'translator', 'dictionary', 'grammar', 'search',
+      'notes', 'clipper', 'screen', 'recorder', 'extension', 'addon', 'super', 'smart',
+      'quick', 'simple', 'clean', 'light', 'dark', 'theme', 'style', 'color', 'focus',
+      'block', 'email', 'inbox', 'cloud', 'network', 'internet', 'better', 'world',
+      'global', 'official', 'client', 'desktop', 'mobile', 'chrome', 'firefox', 'opera'
+    ]);
+
+    function deriveFirstPartyDomains(manifest, opts, endpointMap, resolvedName) {
+      const domains = new Set();
+      const addHost = (rawHost) => {
+        const host = String(rawHost || '').trim().toLowerCase().replace(/^\.+|\.+$/g, '');
+        if (!host || !host.includes('.') || isReservedHost(host)) return;
+        const reg = registrableDomain(host);
+        if (!reg || GENERIC_HOSTING_DOMAINS.has(reg)) return;
+        if (isLibraryReference(host) || telemetrySdkOf(host) || KNOWN_TRACKERS.some(t => host === t || host.endsWith('.' + t)) || platformOf(host)) return;
+        domains.add(reg);
+      };
+      const addUrl = (u) => {
+        if (typeof u !== 'string' || !u) return;
+        try { addHost(new URL(u).hostname); } catch (_) {}
+      };
+
+      // 1. Manifest homepage / developer / author URL & store listing homepage
+      if (manifest) {
+        addUrl(manifest.homepage_url);
+        if (manifest.developer && manifest.developer.url) addUrl(manifest.developer.url);
+        if (typeof manifest.author === 'string') {
+          const emailM = manifest.author.match(/@([a-z0-9.-]+\.[a-z]{2,24})/i);
+          if (emailM && !/^(?:gmail|yahoo|hotmail|outlook|icloud|proton|protonmail|live|me|msn|aol)\./i.test(emailM[1])) addHost(emailM[1]);
+        }
+        if (manifest.update_url) {
+          try {
+            const h = new URL(manifest.update_url).hostname.toLowerCase();
+            if (!STORE_UPDATE_HOSTS.includes(h)) addHost(h);
+          } catch (_) {}
+        }
+        const geckoUpd = manifest.browser_specific_settings?.gecko?.update_url || manifest.applications?.gecko?.update_url;
+        if (geckoUpd) addUrl(geckoUpd);
+      }
+      if (opts && opts.store && opts.store.homepage) addUrl(opts.store.homepage);
+
+      // 2. Auth / account endpoints extracted from the extension's own code
+      const AUTH_SUB = /^(?:auth|login|signin|sso|accounts?|id|identity|oauth|my|portal)\./i;
+      const AUTH_PATH = /(?:^|\/)(?:auth|oauth2?|login|sign[-_]?in|sso|session|token|account|logout|web\/auth|api\/(?:v\d+\/)?(?:auth|login|session|user|account))(?:\/|$|\?)/i;
+      // 3. Brand-name match (when CWS manifests omit homepage_url)
+      const brandTokens = new Set();
+      const addBrand = (str) => {
+        if (typeof str !== 'string' || !str) return;
+        const head = str.split(/[:|–—(]|\s+-\s+/)[0].trim();
+        const joined = head.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (joined.length >= 5 && !GENERIC_BRAND_WORDS.has(joined)) brandTokens.add(joined);
+        for (const w of head.toLowerCase().split(/[^a-z0-9]+/)) {
+          if (w.length >= 5 && !GENERIC_BRAND_WORDS.has(w)) brandTokens.add(w);
+        }
+      };
+      addBrand(resolvedName);
+      if (manifest && manifest.short_name) addBrand(manifest.short_name);
+      if (opts && opts.store && Array.isArray(opts.store.authors)) opts.store.authors.forEach(addBrand);
+
+      for (const ep of endpointMap.values()) {
+        if (ep.decoded || ep.isTracker || ep.platform) continue;
+        let parsed;
+        try { parsed = new URL(ep.url); } catch (_) { continue; }
+        if (AUTH_SUB.test(ep.domain) || AUTH_PATH.test(parsed.pathname)) {
+          addHost(ep.domain);
+          continue;
+        }
+        const reg = registrableDomain(ep.domain);
+        const sld = reg.split('.')[0];
+        if (sld && sld.length >= 5 && brandTokens.has(sld)) addHost(ep.domain);
+      }
+      return domains;
+    }
+
+    // Grab up to maxChars starting at (lineIdx, col) across subsequent lines
+    function sliceFrom(lines, lineIdx, col, maxChars = 600) {
+      let out = (lines[lineIdx] || '').slice(col);
+      for (let i = lineIdx + 1; i < lines.length && out.length < maxChars; i++) {
+        out += '\n' + lines[i];
+      }
+      return out.length > maxChars ? out.slice(0, maxChars) : out;
+    }
+
+    // Inspect the first argument of chrome.cookies.get(...) / cookies.getAll(...).
+    // Returns { kind: 'literal', host } only when `url` (or `domain` for getAll) is a
+    // static string literal; otherwise { kind: 'dynamic' } or { kind: 'missing' }.
+    function extractCookieTarget(afterOpenParen, isGetAll) {
+      const s = afterOpenParen.trimStart();
+      if (!s.startsWith('{')) return { kind: 'dynamic' };
+      // Find matching top-level '}' for the filter object
+      let end = -1, depth = 0, quote = null, esc = false;
+      for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (quote) {
+          if (esc) esc = false;
+          else if (ch === '\\') esc = true;
+          else if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+        if (ch === '{') depth++;
+        else if (ch === '}') { depth--; if (depth === 0) { end = i; break; } }
+      }
+      if (end < 0) return { kind: 'dynamic' };
+      const body = s.slice(1, end);
+
+      // Split top-level object properties by ',' outside quotes and nested brackets
+      const props = [];
+      let start = 0, bDepth = 0, pDepth = 0, kDepth = 0;
+      quote = null; esc = false;
+      for (let i = 0; i < body.length; i++) {
+        const ch = body[i];
+        if (quote) {
+          if (esc) esc = false;
+          else if (ch === '\\') esc = true;
+          else if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+        if (ch === '{') bDepth++; else if (ch === '}') bDepth--;
+        else if (ch === '(') pDepth++; else if (ch === ')') pDepth--;
+        else if (ch === '[') kDepth++; else if (ch === ']') kDepth--;
+        else if (ch === ',' && bDepth === 0 && pDepth === 0 && kDepth === 0) {
+          props.push(body.slice(start, i).trim());
+          start = i + 1;
+        }
+      }
+      const tail = body.slice(start).trim();
+      if (tail) props.push(tail);
+
+      const parseStaticString = (expr) => {
+        const v = expr.trim();
+        if (v.length < 2) return null;
+        const q = v[0];
+        if ((q !== '"' && q !== "'" && q !== '`') || v[v.length - 1] !== q) return null;
+        // Ensure no unescaped closing quote before the end, and no ${} in template literals
+        for (let i = 1; i < v.length - 1; i++) {
+          if (v[i] === '\\') { i++; continue; }
+          if (v[i] === q) return null;
+          if (q === '`' && v[i] === '$' && v[i + 1] === '{') return null;
+        }
+        return v.slice(1, -1);
+      };
+
+      const getProp = (name) => {
+        const re = new RegExp(`^(?:["']?${name}["']?)\\s*:\\s*([\\s\\S]+)$`);
+        const shorthandRe = new RegExp(`^${name}$`);
+        for (const p of props) {
+          if (shorthandRe.test(p)) return { found: true, kind: 'dynamic' };
+          const m = p.match(re);
+          if (m) {
+            const lit = parseStaticString(m[1]);
+            return lit !== null ? { found: true, kind: 'literal', value: lit } : { found: true, kind: 'dynamic' };
+          }
+        }
+        return { found: false };
+      };
+
+      const urlProp = getProp('url');
+      if (urlProp.found) {
+        if (urlProp.kind !== 'literal') return { kind: 'dynamic' };
+        try {
+          const u = new URL(urlProp.value);
+          if ((u.protocol === 'http:' || u.protocol === 'https:') && u.hostname) {
+            return { kind: 'literal', host: u.hostname.toLowerCase() };
+          }
+        } catch (_) {}
+        return { kind: 'dynamic' };
+      }
+      if (isGetAll) {
+        const domProp = getProp('domain');
+        if (domProp.found) {
+          if (domProp.kind !== 'literal') return { kind: 'dynamic' };
+          const cleaned = domProp.value.trim().toLowerCase().replace(/^\.+|\.+$/g, '');
+          if (/^[a-z0-9.-]+\.[a-z]{2,24}$/.test(cleaned)) return { kind: 'literal', host: cleaned };
+          return { kind: 'dynamic' };
+        }
+      }
+      return { kind: 'missing' };
+    }
+
+    // Benign UI keystroke handler filter: distinguishes Escape/Enter/Tab/Arrow/Space
+    // UI navigation or modal-dismiss listeners from real keyloggers.
+    const BENIGN_UI_KEYS = new Set([
+      'escape', 'esc', 'enter', 'tab', 'space', 'spacebar', ' ',
+      'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'up', 'down', 'left', 'right',
+      'home', 'end', 'pageup', 'pagedown'
+    ]);
+    const BENIGN_UI_KEYCODES = new Set(['27', '13', '9', '32', '37', '38', '39', '40', '33', '34', '35', '36']);
+
+    function readBalancedExpr(s, startIdx, stopChars, maxLen = 900) {
+      const end = Math.min(s.length, startIdx + maxLen);
+      let b = 0, p = 0, k = 0, quote = null, esc = false;
+      for (let i = startIdx; i < end; i++) {
+        const ch = s[i];
+        if (quote) {
+          if (esc) esc = false;
+          else if (ch === '\\') esc = true;
+          else if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+        if (b === 0 && p === 0 && k === 0 && stopChars.includes(ch)) return s.slice(startIdx, i);
+        if (ch === '{') b++; else if (ch === '}') { if (b === 0) return s.slice(startIdx, i); b--; }
+        else if (ch === '(') p++; else if (ch === ')') { if (p === 0) return s.slice(startIdx, i); p--; }
+        else if (ch === '[') k++; else if (ch === ']') { if (k === 0) return s.slice(startIdx, i); k--; }
+      }
+      return s.slice(startIdx, end);
+    }
+
+    function parseFnLiteral(expr) {
+      const s = expr.trim();
+      let m = s.match(/^(?:async\s+)?function\b[^({]*\(\s*(\{[^}]{1,80}\}|[A-Za-z_$][\w$]*)?[^)]*\)\s*\{([\s\S]*)\}\s*$/);
+      if (m) return { rawParam: m[1] || '', body: m[2] };
+      m = s.match(/^(?:async\s+)?(?:\(\s*(\{[^}]{1,80}\}|[A-Za-z_$][\w$]*)?[^)]*\)|([A-Za-z_$][\w$]*))\s*=>\s*([\s\S]+)$/);
+      if (m) {
+        let body = m[3].trim();
+        if (body.startsWith('{') && body.endsWith('}')) body = body.slice(1, -1);
+        return { rawParam: m[1] || m[2] || '', body };
+      }
+      return null;
+    }
+
+    function extractKeyHandlerCallback(src, matchOffset, matchLen) {
+      const after = src.slice(matchOffset + matchLen, Math.min(src.length, matchOffset + matchLen + 1000));
+      const comma = after.match(/^\s*,\s*/);
+      if (!comma) return null;
+      const arg2 = readBalancedExpr(after, comma[0].length, ',)', 900).trim();
+      if (!arg2) return null;
+
+      const inline = parseFnLiteral(arg2);
+      if (inline) return inline;
+
+      // Named handler reference (e.g. React useEffect: `const t = e => { "Escape" === e.key && c.current() }; document.addEventListener("keydown", t)`)
+      if (/^[A-Za-z_$][\w$]*$/.test(arg2)) {
+        const winStart = Math.max(0, matchOffset - 1200);
+        const prev = src.slice(winStart, matchOffset);
+        const escId = arg2.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        let best = null;
+        const assignRe = new RegExp(`(?:^|[;{},(\\s])(?:(?:const|let|var)\\s+)?${escId}\\s*=\\s*(?=(?:async\\s+)?(?:function\\b|\\(|[A-Za-z_$][\\w$]*\\s*=>))`, 'g');
+        for (const m of prev.matchAll(assignRe)) {
+          best = { idx: m.index + m[0].length, kind: 'expr' };
+        }
+        const declRe = new RegExp(`\\bfunction\\s+${escId}\\s*\\(`, 'g');
+        for (const m of prev.matchAll(declRe)) {
+          if (!best || m.index > best.idx) best = { idx: m.index, kind: 'decl' };
+        }
+        if (best) {
+          const rest = src.slice(winStart + best.idx, Math.min(src.length, winStart + best.idx + 950));
+          if (best.kind === 'decl') {
+            const openB = rest.indexOf('{');
+            if (openB > 0) {
+              const body = readBalancedExpr(rest, openB + 1, '}', 900);
+              const pm = rest.slice(0, openB).match(/\(\s*(\{[^}]{1,80}\}|[A-Za-z_$][\w$]*)?/);
+              return { rawParam: pm ? (pm[1] || '') : '', body };
+            }
+          } else {
+            const exprText = readBalancedExpr(rest, 0, ';,)}', 900);
+            const parsed = parseFnLiteral(exprText);
+            if (parsed) return parsed;
+          }
+        }
+      }
+      return null;
+    }
+
+    function isBenignUiKeyHandler(src, matchOffset, matchLen) {
+      const cb = extractKeyHandlerCallback(src, matchOffset, matchLen);
+      if (!cb || !cb.body || cb.body.length > 900) return false;
+      const body = cb.body;
+      // Reject any handler that touches network, storage, or text accumulation sinks
+      if (/\b(?:fetch|sendBeacon|XMLHttpRequest|WebSocket|sendMessage|localStorage|sessionStorage|fromCharCode)\b|\.push\s*\(|\+=/.test(body)) return false;
+
+      // Determine key-property expressions to audit (e.g. `e.key`, `e.code`, `e.keyCode`, `e.which`,
+      // or destructured `key`/`code`/`keyCode`/`which` from `({ key }) =>` / `const { key } = e`).
+      const keyProps = new Map(); // expr string -> 'str' | 'num'
+      const addDestructured = (inside) => {
+        for (const p of ['key', 'code', 'keyCode', 'which']) {
+          const m = inside.match(new RegExp(`\\b${p}(?:\\s*:\\s*([A-Za-z_$][\\w$]*))?\\b`));
+          if (m) keyProps.set(m[1] || p, (p === 'key' || p === 'code') ? 'str' : 'num');
+        }
+      };
+      if (cb.rawParam.startsWith('{')) {
+        addDestructured(cb.rawParam);
+      } else if (/^[A-Za-z_$][\w$]*$/.test(cb.rawParam)) {
+        const P = cb.rawParam;
+        keyProps.set(`${P}.key`, 'str');
+        keyProps.set(`${P}.code`, 'str');
+        keyProps.set(`${P}.keyCode`, 'num');
+        keyProps.set(`${P}.which`, 'num');
+        const escP = P.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const dm = body.match(new RegExp(`\\{([^}]{1,80})\\}\\s*=\\s*${escP}\\b`));
+        if (dm) addDestructured(dm[1]);
+      } else {
+        return false;
+      }
+
+      // Collect all occurrences of key-reading expressions in `body` (skipping the destructuring declaration itself)
+      const accesses = [];
+      for (const [expr, kind] of keyProps) {
+        const esc = expr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`(?<![.\\w$])${esc}(?![\\w$])`, 'g');
+        for (const m of body.matchAll(re)) {
+          // Ignore key property name inside `const { key } = e` destructuring LHS
+          if (!expr.includes('.') && /\{\s*[^}]*$/.test(body.slice(Math.max(0, m.index - 40), m.index)) && /^\s*[,}]/.test(body.slice(m.index + expr.length, m.index + expr.length + 10))) continue;
+          accesses.push({ start: m.index, end: m.index + expr.length, kind });
+        }
+      }
+      if (!accesses.length) return false;
+
+      const isBenignLit = (val, kind) => kind === 'str'
+        ? BENIGN_UI_KEYS.has(val.toLowerCase())
+        : BENIGN_UI_KEYCODES.has(String(val));
+
+      // Verify EVERY key access is strictly a comparison/switch/includes against benign UI keys
+      for (const acc of accesses) {
+        const before = body.slice(Math.max(0, acc.start - 140), acc.start);
+        const after = body.slice(acc.end, Math.min(body.length, acc.end + 140));
+        let ok = false;
+
+        // 1. `"Escape" === e.key` or `27 === e.keyCode`
+        const preCmp = acc.kind === 'str'
+          ? before.match(/(['"`])([^'"`\\]{1,20})\1\s*[!=]==?\s*$/)
+          : before.match(/\b(\d{1,3})\s*[!=]==?\s*$/);
+        if (preCmp) {
+          if (!isBenignLit(acc.kind === 'str' ? preCmp[2] : preCmp[1], acc.kind)) return false;
+          ok = true;
+        }
+
+        // 2. `e.key === "Escape"` or `e.keyCode === 27`
+        const postCmp = !ok && (acc.kind === 'str'
+          ? after.match(/^\s*[!=]==?\s*(['"`])([^'"`\\]{1,20})\1/)
+          : after.match(/^\s*[!=]==?\s*(\d{1,3})\b/));
+        if (postCmp) {
+          if (!isBenignLit(acc.kind === 'str' ? postCmp[2] : postCmp[1], acc.kind)) return false;
+          ok = true;
+        }
+
+        // 3. `["Escape", "Enter"].includes(e.key)` / `.indexOf(e.key)`
+        if (!ok) {
+          const arrM = before.match(/\[([^\]]{1,200})\]\s*\.\s*(?:includes|indexOf)\s*\(\s*$/);
+          if (arrM && /^\s*\)/.test(after)) {
+            const elems = acc.kind === 'str'
+              ? [...arrM[1].matchAll(/(['"`])([^'"`\\]{1,20})\1/g)].map(x => x[2])
+              : [...arrM[1].matchAll(/\b(\d{1,3})\b/g)].map(x => x[1]);
+            if (elems.length && elems.every(v => isBenignLit(v, acc.kind))) ok = true;
+          }
+        }
+
+        // 4. `switch (e.key) { case "Escape": ... }`
+        if (!ok && /\bswitch\s*\(\s*$/.test(before) && /^\s*\)\s*\{/.test(after)) {
+          const openBrace = acc.end + after.indexOf('{');
+          const swBody = readBalancedExpr(body, openBrace + 1, '}', 700);
+          const cases = acc.kind === 'str'
+            ? [...swBody.matchAll(/\bcase\s+(['"`])([^'"`\\]{1,20})\1\s*:/g)].map(x => x[2])
+            : [...swBody.matchAll(/\bcase\s+(\d{1,3})\s*:/g)].map(x => x[1]);
+          if (cases.length && cases.every(v => isBenignLit(v, acc.kind))) ok = true;
+        }
+
+        if (!ok) return false;
+      }
+      return true;
+    }
+
     // Resolve "__MSG_key__" manifest strings from _locales/<locale>/messages.json
     function resolveI18n(value, manifest, locales) {
       if (typeof value !== 'string') return value;
@@ -944,8 +1382,66 @@
       'google-analytics.com', 'googletagmanager.com', 'doubleclick.net', 'mixpanel.com',
       'segment.io', 'segment.com', 'amplitude.com', 'sentry.io', 'hotjar.com',
       'clarity.ms', 'facebook.net', 'connect.facebook.net', 'posthog.com', 'datadoghq.com',
-      'fullstory.com', 'heap.io', 'intercom.io', 'branch.io', 'adjust.com', 'appsflyer.com'
+      'fullstory.com', 'heap.io', 'intercom.io', 'branch.io', 'adjust.com', 'appsflyer.com',
+      'launchdarkly.com'
     ];
+
+    // Curated third-party telemetry, analytics, error-tracking and feature-flag SDK domains.
+    // `blocklistCommon` marks classic web trackers that ad/tracker blockers often reference
+    // as blocking targets or surrogates; feature-flag and observability SDKs are not expected
+    // even in privacy/tracker-blocking tools.
+    const TELEMETRY_SDKS = [
+      { suffix: 'launchdarkly.com', name: 'LaunchDarkly', kind: 'feature-flag' },
+      { suffix: 'statsig.com', name: 'Statsig', kind: 'feature-flag' },
+      { suffix: 'statsigapi.net', name: 'Statsig', kind: 'feature-flag' },
+      { suffix: 'split.io', name: 'Split.io', kind: 'feature-flag' },
+      { suffix: 'optimizely.com', name: 'Optimizely', kind: 'feature-flag', blocklistCommon: true },
+      { suffix: 'flagsmith.com', name: 'Flagsmith', kind: 'feature-flag' },
+      { suffix: 'configcat.com', name: 'ConfigCat', kind: 'feature-flag' },
+      { suffix: 'growthbook.io', name: 'GrowthBook', kind: 'feature-flag' },
+      { suffix: 'eppo.cloud', name: 'Eppo', kind: 'feature-flag' },
+      { suffix: 'segment.io', name: 'Segment', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'segment.com', name: 'Segment', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'amplitude.com', name: 'Amplitude', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'mixpanel.com', name: 'Mixpanel', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'posthog.com', name: 'PostHog', kind: 'analytics' },
+      { suffix: 'rudderstack.com', name: 'RudderStack', kind: 'analytics' },
+      { suffix: 'rudderlabs.com', name: 'RudderStack', kind: 'analytics' },
+      { suffix: 'mparticle.com', name: 'mParticle', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'heap.io', name: 'Heap', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'heapanalytics.com', name: 'Heap', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'pendo.io', name: 'Pendo', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'fullstory.com', name: 'FullStory', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'hotjar.com', name: 'Hotjar', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'clarity.ms', name: 'Microsoft Clarity', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'braze.com', name: 'Braze', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'braze.eu', name: 'Braze', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'intercom.io', name: 'Intercom', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'branch.io', name: 'Branch', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'adjust.com', name: 'Adjust', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'appsflyer.com', name: 'AppsFlyer', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'google-analytics.com', name: 'Google Analytics', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'app-measurement.com', name: 'Google Analytics', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'sentry.io', name: 'Sentry', kind: 'observability' },
+      { suffix: 'datadoghq.com', name: 'Datadog', kind: 'observability' },
+      { suffix: 'datadoghq.eu', name: 'Datadog', kind: 'observability' },
+      { suffix: 'browser-intake-datadoghq.com', name: 'Datadog', kind: 'observability' },
+      { suffix: 'browser-intake-datadoghq.eu', name: 'Datadog', kind: 'observability' },
+      { suffix: 'bugsnag.com', name: 'Bugsnag', kind: 'observability' },
+      { suffix: 'rollbar.com', name: 'Rollbar', kind: 'observability' },
+      { suffix: 'newrelic.com', name: 'New Relic', kind: 'observability', blocklistCommon: true },
+      { suffix: 'nr-data.net', name: 'New Relic', kind: 'observability', blocklistCommon: true },
+      { suffix: 'logrocket.io', name: 'LogRocket', kind: 'observability' },
+      { suffix: 'logrocket.com', name: 'LogRocket', kind: 'observability' },
+      { suffix: 'raygun.io', name: 'Raygun', kind: 'observability' },
+      { suffix: 'raygun.com', name: 'Raygun', kind: 'observability' },
+      { suffix: 'honeycomb.io', name: 'Honeycomb', kind: 'observability' },
+      { suffix: 'instabug.com', name: 'Instabug', kind: 'observability' },
+      { suffix: 'airbrake.io', name: 'Airbrake', kind: 'observability' }
+    ];
+    function telemetrySdkOf(host) {
+      return TELEMETRY_SDKS.find(s => host === s.suffix || host.endsWith('.' + s.suffix)) || null;
+    }
 
     // Sample Extension Profiles
     const SAMPLE_PROFILES = {
@@ -1516,8 +2012,274 @@ async function sendPrompt(text) {
         desc: "A hard-coded secret sits in the same file as a network call. Every copy of the extension ships the same credential, so anyone who unpacks it has it." },
       { id: 'scrape', title: "Builds URLs for other platforms and can load or read them", severity: 'MEDIUM',
         all: [['Targets other platforms'], ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', 'Navigation listener', ...NET_SINKS]],
-        desc: "URLs for social or shopping sites appear alongside script injection, tab access or network calls." }
+        desc: "URLs for social or shopping sites appear alongside script injection, tab access or network calls." },
+      { id: 'telemetry', title: "Connects to third-party telemetry/feature-flag service", severity: 'MEDIUM',
+        all: [['Third-party telemetry or feature-flag SDK']],
+        desc: "Hard-coded endpoints for third-party telemetry, analytics, error-tracking or feature-flag SDKs (such as LaunchDarkly, Segment, Amplitude, Mixpanel, PostHog, Sentry or Datadog) appear in the code. Even when used for feature flags or diagnostics, these services receive requests and metadata from your browser." }
     ];
+
+    // ---------------------------------------------------------------------------
+    // Bundler-aware co-location helpers for CAPABILITY_RULES
+    // In Vite/Webpack/Rollup MV3 bundles, unrelated modules live in one file
+    // (background.js / popup.js). Require same function block, tight proximity
+    // (±30 lines in formatted code / ±150 chars in same minified block), or a
+    // shared variable/sink before escalating a co-location rule to HIGH/CRITICAL.
+    // ---------------------------------------------------------------------------
+    const COMMON_JS_STOPWORDS = new Set([
+      'async', 'await', 'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger',
+      'default', 'delete', 'else', 'export', 'extends', 'false', 'finally', 'for', 'from',
+      'function', 'import', 'instanceof', 'let', 'new', 'null', 'return', 'static', 'super',
+      'switch', 'this', 'throw', 'true', 'try', 'typeof', 'undefined', 'var', 'void', 'while',
+      'with', 'yield', 'Object', 'Array', 'String', 'Number', 'Boolean', 'Symbol', 'BigInt',
+      'Function', 'Promise', 'Error', 'TypeError', 'RangeError', 'SyntaxError', 'RegExp',
+      'Date', 'Math', 'JSON', 'Map', 'Set', 'WeakMap', 'WeakSet', 'Uint8Array', 'ArrayBuffer',
+      'URL', 'URLSearchParams', 'FormData', 'Headers', 'Request', 'Response', 'AbortController',
+      'TextEncoder', 'TextDecoder', 'Blob', 'File', 'Event', 'CustomEvent', 'Proxy', 'Reflect',
+      'window', 'self', 'global', 'globalThis', 'document', 'navigator', 'location', 'console',
+      'localStorage', 'sessionStorage', 'crypto', 'performance', 'setTimeout', 'setInterval',
+      'clearTimeout', 'clearInterval', 'fetch', 'XMLHttpRequest', 'WebSocket', 'atob', 'btoa',
+      'chrome', 'browser', 'runtime', 'storage', 'tabs', 'cookies', 'history', 'scripting',
+      'webRequest', 'webNavigation', 'sendMessage', 'onMessage', 'getURL', 'lastError',
+      'addEventListener', 'removeEventListener', 'querySelector', 'querySelectorAll',
+      'createElement', 'appendChild', 'getAttribute', 'setAttribute', 'getElementById',
+      'then', 'map', 'filter', 'forEach', 'reduce', 'find', 'some', 'every', 'includes',
+      'indexOf', 'push', 'pop', 'shift', 'unshift', 'slice', 'splice', 'join', 'split', 'trim',
+      'replace', 'match', 'test', 'keys', 'values', 'entries', 'assign', 'stringify', 'parse',
+      'toString', 'valueOf', 'hasOwnProperty', 'prototype', 'constructor', 'exports', 'module',
+      'require', 'define', 'call', 'apply', 'bind', 'get', 'set', 'has', 'add', 'clear',
+      'options', 'headers', 'method', 'body', 'type', 'data', 'value', 'result', 'error',
+      'status', 'config', 'params', 'query', 'response', 'request', 'callback', 'event',
+      'target', 'index', 'length', 'name', 'text', 'url', 'tab', 'tabId', 'frameId', 'windowId',
+      'key', 'val', 'obj', 'arr', 'str', 'num', 'res', 'req', 'err', 'msg', 'ctx', 'ref',
+      'env', 'api', 'app', 'log', 'warn', 'info', 'debug', 'props', 'state', 'action',
+      'POST', 'GET', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'application', 'json',
+      'Content', 'Authorization', 'Accept', 'Bearer', 'utf8', 'http', 'https', 'mode',
+      'credentials', 'signal', 'cache', 'redirect', 'keepalive', 'cors', 'omit', 'include',
+      'resolve', 'reject', 'args', 'opts', 'details', 'sender', 'active', 'currentWindow'
+    ]);
+
+    const BUNDLER_MOD_BOUNDARY = /\}\s*,\s*(?:\d+|["'][^"']{1,80}["'])\s*:\s*(?:function\s*\(|\([^)]*\)\s*=>)/;
+
+    function isBundledSource(content, lines) {
+      if (content.length > 15000) return true;
+      if (lines.some(l => l.length > 500)) return true;
+      return /__webpack_require__|webpackChunk|__vite_ssr|defineProperty\s*\(\s*\w+\s*,\s*["']__esModule["']/.test(content.slice(0, 8000));
+    }
+
+    function looksLikeFunctionBrace(src, openIdx) {
+      const pre = src.slice(Math.max(0, openIdx - 80), openIdx).trimEnd();
+      if (!pre) return { isFn: false, name: null };
+      if (pre.endsWith('=>')) {
+        // Optional assigned name: `const foo = (...) =>` or `foo = async (...) =>`
+        const nm = pre.match(/(?:const|let|var|\b)\s*([A-Za-z_$][\w$]{2,40})\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>$/);
+        return { isFn: true, name: nm ? nm[1] : null };
+      }
+      if (pre.endsWith(')')) {
+        // Walk back to matching '('
+        let depth = 0, pStart = -1;
+        for (let i = pre.length - 1; i >= 0; i--) {
+          if (pre[i] === ')') depth++;
+          else if (pre[i] === '(') { depth--; if (depth === 0) { pStart = i; break; } }
+        }
+        if (pStart < 0) return { isFn: false, name: null };
+        const head = pre.slice(0, pStart).trimEnd();
+        if (/\b(?:if|for|while|switch|with|catch)$/.test(head)) return { isFn: false, name: null };
+        const fnNamed = head.match(/\bfunction\s*\*?\s+([A-Za-z_$][\w$]{2,40})$/);
+        if (fnNamed) return { isFn: true, name: fnNamed[1] };
+        if (/\bfunction\s*\*?$/.test(head)) {
+          const assignNm = head.match(/(?:const|let|var|\b)\s*([A-Za-z_$][\w$]{2,40})\s*=\s*(?:async\s+)?function\s*\*?$/);
+          return { isFn: true, name: assignNm ? assignNm[1] : null };
+        }
+        // Class / object method: `async syncCookies(...) {`
+        const meth = head.match(/(?:^|[;{},]\s*)(?:async\s+|static\s+|get\s+|set\s+)*([A-Za-z_$][\w$]{2,40})$/);
+        if (meth) return { isFn: true, name: meth[1] };
+        return { isFn: true, name: null };
+      }
+      return { isFn: false, name: null };
+    }
+
+    // Find the innermost enclosing function body { ... } around `offset`, capped to
+    // maxSpan chars so a 200KB outer bundle IIFE is never treated as "one function".
+    function enclosingFunctionSpan(src, offset, maxSpan = 4000) {
+      const minStart = Math.max(0, offset - maxSpan);
+      let depth = 0;
+      let open = -1;
+      let fnName = null;
+      for (let i = offset - 1; i >= minStart; i--) {
+        const ch = src[i];
+        if (ch === '"' || ch === "'" || ch === '`') {
+          // Walk back over string literal
+          const q = ch;
+          i--;
+          while (i >= minStart) {
+            if (src[i] === q) {
+              let bs = 0;
+              while (i - 1 - bs >= minStart && src[i - 1 - bs] === '\\') bs++;
+              if (bs % 2 === 0) break;
+            }
+            i--;
+          }
+          continue;
+        }
+        if (ch === '}') depth++;
+        else if (ch === '{') {
+          if (depth === 0) {
+            const info = looksLikeFunctionBrace(src, i);
+            if (info.isFn) { open = i; fnName = info.name; break; }
+          } else {
+            depth--;
+          }
+        }
+      }
+      if (open < 0) return null;
+      // Walk forward from `open` to find matching '}' within maxSpan
+      const maxEnd = Math.min(src.length, open + maxSpan);
+      let fDepth = 0, quote = null, esc = false;
+      for (let i = open; i < maxEnd; i++) {
+        const ch = src[i];
+        if (quote) {
+          if (esc) esc = false;
+          else if (ch === '\\') esc = true;
+          else if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+        if (ch === '{') fDepth++;
+        else if (ch === '}') {
+          fDepth--;
+          if (fDepth === 0) return i > offset ? { open, close: i, name: fnName } : null;
+        }
+      }
+      return null;
+    }
+
+    // Check whether two indicator occurrences in the same file sit in the same function
+    // block, nested callback, or tight proximity without crossing a module boundary.
+    function areProximityLinked(src, lines, locA, locB, spanCache) {
+      const a = locA.offset <= locB.offset ? locA : locB;
+      const b = locA.offset <= locB.offset ? locB : locA;
+      const dist = b.offset - a.offset;
+      if (dist > 4000) return false;
+
+      const getSpan = (off) => {
+        if (!spanCache.has(off)) spanCache.set(off, enclosingFunctionSpan(src, off));
+        return spanCache.get(off);
+      };
+      const spanA = getSpan(a.offset);
+      if (spanA && b.offset > spanA.open && b.offset < spanA.close) return true;
+      const spanB = getSpan(b.offset);
+      if (spanB && a.offset > spanB.open && a.offset < spanB.close) return true;
+
+      const slice = src.slice(a.endOffset, b.offset);
+      if (BUNDLER_MOD_BOUNDARY.test(slice)) return false;
+
+      // Track brace/paren balance between a and b (string-aware)
+      let bDepth = 0, minB = 0, pDepth = 0, minP = 0, quote = null, esc = false;
+      for (let i = 0; i < slice.length; i++) {
+        const ch = slice[i];
+        if (quote) {
+          if (esc) esc = false;
+          else if (ch === '\\') esc = true;
+          else if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+        if (ch === '{') bDepth++; else if (ch === '}') { bDepth--; if (bDepth < minB) minB = bDepth; }
+        else if (ch === '(') pDepth++; else if (ch === ')') { pDepth--; if (pDepth < minP) minP = pDepth; }
+      }
+      // Inside a nested callback argument of a (e.g. chrome.cookies.getAll({}, c => { fetch(...) }))
+      if (a.endOffset > 0 && src[a.endOffset - 1] === '(' && minP >= 0) return true;
+
+      const lineA = lines[a.line - 1] || '';
+      const lineB = lines[b.line - 1] || '';
+      const minified = lineA.length > 300 || lineB.length > 300;
+      if (!minified) return Math.abs(a.line - b.line) <= 30;
+      return dist <= 150 && minB >= 0;
+    }
+
+    // Extract non-trivial variable/sink identifiers produced or consumed at a finding site.
+    function extractSiteIdentifiers(src, loc, spanCache) {
+      const produced = new Set();
+      const used = new Set();
+      const addId = (set, id) => {
+        if (!id || id.length < 3 || COMMON_JS_STOPWORDS.has(id)) return;
+        set.add(id);
+      };
+
+      const before = src.slice(Math.max(0, loc.offset - 120), loc.offset);
+      const after = src.slice(loc.endOffset, Math.min(src.length, loc.endOffset + 260));
+
+      // Variable assigned from this expression (`const stolen = await chrome.cookies.getAll(...)`)
+      const assignM = before.match(/(?:(?:const|let|var)\s+|(?:this\.)?)([A-Za-z_$][\w$]{2,40})\s*=\s*(?:await\s+)?$/);
+      if (assignM) addId(produced, assignM[1]);
+      // Destructured assignment (`const { foo, bar } = ...`)
+      const destrM = before.match(/(?:const|let|var)\s*\{([^}]{1,120})\}\s*=\s*(?:await\s+)?$/);
+      if (destrM) for (const id of destrM[1].matchAll(/\b([A-Za-z_$][\w$]{2,40})\b/g)) addId(produced, id[1]);
+
+      // Callback / .then() parameter (`(cookies) =>`, `function(items)`, `.then(res =>`)
+      const cbM = after.match(/,\s*(?:async\s+)?(?:\(\s*([A-Za-z_$][\w$]{2,40})|([A-Za-z_$][\w$]{2,40})\s*=>|function\s*\(\s*([A-Za-z_$][\w$]{2,40}))/)
+        || after.match(/\.then\s*\(\s*(?:async\s+)?(?:\(\s*)?([A-Za-z_$][\w$]{2,40})/);
+      if (cbM) addId(produced, cbM[1] || cbM[2] || cbM[3]);
+
+      // Enclosing function name (if a helper wraps the source/sink and is called elsewhere)
+      if (!spanCache.has(loc.offset)) spanCache.set(loc.offset, enclosingFunctionSpan(src, loc.offset));
+      const span = spanCache.get(loc.offset);
+      if (span && span.name) addId(produced, span.name);
+
+      // Identifiers used inside this call's argument list (up to matching ')' or 260 chars)
+      let argEnd = after.length;
+      if (loc.endOffset > 0 && src[loc.endOffset - 1] === '(') {
+        let pDepth = 1, quote = null, esc = false;
+        for (let i = 0; i < after.length; i++) {
+          const ch = after[i];
+          if (quote) {
+            if (esc) esc = false;
+            else if (ch === '\\') esc = true;
+            else if (ch === quote) quote = null;
+            continue;
+          }
+          if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+          if (ch === '(') pDepth++;
+          else if (ch === ')') { pDepth--; if (pDepth === 0) { argEnd = i; break; } }
+        }
+      } else {
+        const semi = after.search(/[;\n]/);
+        if (semi >= 0) argEnd = semi;
+      }
+      const argSlice = after.slice(0, argEnd);
+      for (const m of argSlice.matchAll(/\b([A-Za-z_$][\w$]{2,40})\b/g)) addId(used, m[1]);
+      return { produced, used };
+    }
+
+    function groupsCoLocated(src, lines, locsA, locsB, spanCache, idCache) {
+      if (!locsA.length || !locsB.length) return false;
+      // 1. Proximity / same-function check via sorted two-pointer window (O(N + M))
+      let j = 0;
+      for (let i = 0; i < locsA.length; i++) {
+        const a = locsA[i];
+        while (j < locsB.length && locsB[j].offset < a.offset - 4000) j++;
+        for (let k = j; k < locsB.length && locsB[k].offset <= a.offset + 4000; k++) {
+          if (areProximityLinked(src, lines, a, locsB[k], spanCache)) return true;
+        }
+      }
+      // 2. Shared variable / sink check (O(N + M) set intersection)
+      const getIds = (loc) => {
+        if (!idCache.has(loc.offset)) idCache.set(loc.offset, extractSiteIdentifiers(src, loc, spanCache));
+        return idCache.get(loc.offset);
+      };
+      const prodA = new Set(), usedA = new Set();
+      for (const a of locsA) {
+        const ids = getIds(a);
+        ids.produced.forEach(x => prodA.add(x));
+        ids.used.forEach(x => usedA.add(x));
+      }
+      for (const b of locsB) {
+        const ids = getIds(b);
+        for (const x of ids.used) if (prodA.has(x)) return true;
+        for (const x of ids.produced) if (usedA.has(x) || prodA.has(x)) return true;
+      }
+      return false;
+    }
 
     // ---------------------------------------------------------------------------
     // Code viewer: readable context around any finding
@@ -2271,10 +3033,43 @@ async function sendPrompt(text) {
         { name: 'Dynamic Script Injection', pageOnly: true, uiName: 'Adds a script to its own extension page', regex: /createElement\s*\(\s*['"]script['"]\s*\)/,
           downgradeNear: { re: /\.src\s*=\s*[\w$.]{0,40}(?:runtime|extension)\.getURL\s*\(/, severity: 'LOW', name: 'Injects its own bundled script' },
           severity: 'HIGH', cat: 'Remote Code / Injection', weight: 14 },
-        // Data-broker / research-panel metadata. Gated per file: needs a high-confidence term
-        // (panalytics, clickstream, panelistId, data broker) or two different generic IDs, so a
-        // UI component's panelId on its own doesn't count.
+        // Data-broker / research-panel metadata. Requires key-value or network-payload
+        // context (not bare symbols/exports) and excludes identity-protection / privacy-
+        // removal service identifiers (DataBrokerScan, DataRemoval, CreditScoresResult).
+        // Gated per file: needs a high-confidence term or two different generic IDs.
         { name: 'Panel / clickstream metadata', inStrings: true, regex: /(?<![\w$])(?:_\$)?(?:panel_?id|panelist_?id|partner_?id|distributor_?id|panalytics[\w$]{0,20}|click_?stream[\w$]{0,20}|data_?broker[\w$]{0,20})(?![\w$])/i,
+          contextCheck: (line, index, term) => {
+            const near = line.slice(Math.max(0, index - 220), Math.min(line.length, index + term.length + 220));
+            if (/\b(?:DataBrokerScan\w*|DataRemoval\w*|CreditScores?\w*)\b/.test(near)) return false;
+            if (/^(?:_\$)?data_?broker/i.test(term)) {
+              if (/data_?broker_?(?:scan|remov|opt|delet|eras|protect|defend|monitor|alert|shield|guard|clean|check|list|search|result|status|count|report)/i.test(term)) return false;
+              if (/\b(?:CreditMonitor\w*|IdentityDefender\w*|IdentityProtect\w*|PersonalDataRemoval\w*|data[-_\s]?removal|broker[-_\s]?removal|opt[-_\s]?out|credit[-_\s]?score)\b/i.test(near)) return false;
+            }
+            const before = line.slice(Math.max(0, index - 80), index);
+            const after = line.slice(index + term.length, Math.min(line.length, index + term.length + 80));
+            if (/(?:^|[;{}()\s,])(?:export\s+(?:default\s+)?(?:(?:const|let|var|function|class)\s+)?|import\s+|function\s+|class\s+|(?:module\.)?exports\.\s*|Object\.defineProperty\s*\([^,]+,\s*["']?)$/.test(before)) return false;
+            // Object / JSON key-value: `{ panelId: v }`, `, "panelist_id": v`, or indented multi-line key
+            if (/(?:^|[{,])\s*["']?$/.test(before) &&
+                /^["']?\s*:(?!\s*(?:async\s+)?(?:function\b|class\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>|(?:for|while|do|switch)\b))/.test(after)) {
+              return true;
+            }
+            // Query parameter or form-encoded key: `?panel_id=`, `&panelist_id=`, `"distributor_id=" +`
+            if (/(?:[?&]|["'`]\s*)$/.test(before) && /^=(?!=|>)/.test(after)) return true;
+            // URLSearchParams / FormData / Headers: `.set("panel_id", ...)`, `.append("panelist_id", ...)`
+            if (/\.(?:set|append|setRequestHeader)\s*\(\s*["']$/.test(before) && /^["']\s*,/.test(after)) return true;
+            // Property assignment on a payload/request object: `payload.panelist_id = ...`, `body["distributor_id"] = ...`
+            if (/(?:(?<!\bexports)(?<!\bprototype)\.\s*|\[\s*["'])$/.test(before) &&
+                /^(?:["']\s*\])?\s*=(?!=|>)(?!\s*(?:async\s+)?(?:function\b|class\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>))/.test(after)) {
+              return true;
+            }
+            // Network endpoint path containing panalytics or clickstream
+            if (/^(?:_\$)?(?:panalytics|click_?stream)/i.test(term) &&
+                /(?:https?:\/\/[^\s"'`]{1,120}\/|["'`]\/(?:[\w-]+\/){0,4})$/.test(before) &&
+                /^(?:\/|\?|["'`])/.test(after)) {
+              return true;
+            }
+            return false;
+          },
           gate: (terms) => {
             const t = [...terms].map(x => x.toLowerCase().replace(/^_\$/, '').replace(/_/g, ''));
             if (t.some(x => /^(?:panalytics|clickstream|databroker|panelistid)/.test(x))) return true;
@@ -2306,6 +3101,7 @@ async function sendPrompt(text) {
       let trackerScore = 0;
       let entropyScore = 0;
       const trackerDomainsSeen = new Set();
+      const telemetrySdksSeen = new Map(); // sdk name -> { name, kind, domains: Set, files: Set }
       const listedCount = new Map();
       const canList = (file, indicator) => {
         const k = file + '\u0000' + indicator;
@@ -2318,11 +3114,19 @@ async function sendPrompt(text) {
       const scanPatterns = sinkPatterns.map(p => ({ ...p, g: new RegExp(p.regex.source, p.regex.flags.replace('g', '') + 'g') }));
       const libraryRefs = new Map();
 
-      // Which indicators each file contains, for the capability rules
+      // Which indicators each file contains, plus exact locations for bundler-aware co-location
       const fileIndicators = new Map();
-      const noteIndicator = (file, name) => {
+      const fileIndicatorLocs = new Map();
+      const MAX_LOCS_PER_IND = 150;
+      const noteIndicator = (file, name, loc = null) => {
         if (!fileIndicators.has(file)) fileIndicators.set(file, new Set());
         fileIndicators.get(file).add(name);
+        if (!loc) return;
+        if (!fileIndicatorLocs.has(file)) fileIndicatorLocs.set(file, new Map());
+        const m = fileIndicatorLocs.get(file);
+        if (!m.has(name)) m.set(name, []);
+        const arr = m.get(name);
+        if (arr.length < MAX_LOCS_PER_IND) arr.push(loc);
       };
       const platformsSeen = new Map(); // platform -> first file
 
@@ -2458,9 +3262,10 @@ async function sendPrompt(text) {
         const realUrls = [];
         for (const m of text.matchAll(urlRegex)) {
           const u = cleanUrl(m[0]);
-          let host;
-          try { host = new URL(u).hostname.toLowerCase(); } catch (_) { continue; }
-          if (isLibraryReference(host)) continue;
+          let parsedUrl;
+          try { parsedUrl = new URL(u); } catch (_) { continue; }
+          const host = parsedUrl.hostname.toLowerCase();
+          if (isLibraryReference(host) || isFrameworkDocLink(parsedUrl) || isAppStoreOrOsLink(parsedUrl)) continue;
           realUrls.push({ start: m.index, end: m.index + m[0].length, url: u });
         }
         if (!realUrls.length) return null;
@@ -2500,26 +3305,38 @@ async function sendPrompt(text) {
       };
 
       const recordEndpoint = (u, fileName, extra = {}) => {
+        const { loc, ...epExtra } = extra;
         let parsed;
         try { parsed = new URL(u); } catch (_) { return; }
         const domain = parsed.hostname.toLowerCase();
-        const setAside = extra.comment ? 'link in a code comment'
+        const setAside = epExtra.comment ? 'link in a code comment'
           : isReservedHost(domain) ? 'reserved name that never resolves'
-          : isLibraryReference(domain) || isDiscussionLink(parsed) ? 'documentation or library link' : null;
+          : isAppStoreOrOsLink(parsed) ? 'app store or OS upgrade link'
+          : isLibraryReference(domain) || isFrameworkDocLink(parsed) || isDiscussionLink(parsed) ? 'documentation or library link' : null;
         if (setAside) {
           if (!libraryRefs.has(u)) libraryRefs.set(u, { url: u, domain, file: fileName, why: setAside });
           return;
         }
         const platform = platformOf(domain);
         if (platform) {
-          noteIndicator(fileName, 'Targets other platforms');
+          noteIndicator(fileName, 'Targets other platforms', loc || null);
           if (!platformsSeen.has(platform)) platformsSeen.set(platform, fileName);
         }
-        const isTracker = KNOWN_TRACKERS.some(t => domain === t || domain.endsWith('.' + t));
-        // Ad and tracker blockers name trackers so they can block or stand in for them
-        const trackerExpected = isTracker && !!(profile && profile.trackersExpected);
+        const sdk = telemetrySdkOf(domain);
+        const isTracker = !!sdk || KNOWN_TRACKERS.some(t => domain === t || domain.endsWith('.' + t));
+        // Ad and tracker blockers name classic web trackers so they can block or stand in
+        // for them, but embedded feature-flag / observability SDKs (LaunchDarkly, Sentry,
+        // Datadog, etc.) are not explained by blocking trackers.
+        const trackerExpected = isTracker && !!(profile && profile.trackersExpected) && (!sdk || !!sdk.blocklistCommon);
+        const telemetrySdk = sdk ? { name: sdk.name, kind: sdk.kind } : null;
+        if (sdk && !trackerExpected) {
+          if (!telemetrySdksSeen.has(sdk.name)) telemetrySdksSeen.set(sdk.name, { name: sdk.name, kind: sdk.kind, domains: new Set(), files: new Set() });
+          const entry = telemetrySdksSeen.get(sdk.name);
+          entry.domains.add(domain);
+          entry.files.add(fileName);
+        }
         if (endpointMap.has(u)) return;
-        endpointMap.set(u, { url: u, domain, isTracker, trackerExpected, platform, file: fileName, ...extra });
+        endpointMap.set(u, { url: u, domain, isTracker, trackerExpected, telemetrySdk, platform, file: fileName, ...epExtra });
         if (isTracker) {
           exfilCount++;
           if (!trackerDomainsSeen.has(domain)) {
@@ -2531,14 +3348,26 @@ async function sendPrompt(text) {
         }
       };
 
-      for (const [fileName, content] of Object.entries(jsFiles)) {
+      const fileLineStarts = new Map();
+      const fileEntries = Object.entries(jsFiles);
+
+      // Pass 1: split lines, build offset tables, and extract all URLs across files so
+      // first-party domains (including auth endpoints) are known before sink scanning.
+      for (const [fileName, content] of fileEntries) {
         const lines = content.split(/\r?\n/);
         lineCache.set(fileName, lines);
+        const starts = new Array(lines.length);
+        let pos = 0;
+        for (let i = 0; i < lines.length; i++) {
+          starts[i] = pos;
+          pos += lines[i].length + (content[pos + lines[i].length] === '\r' ? 2 : 1);
+        }
+        fileLineStarts.set(fileName, starts);
 
         // Extract URLs. A link inside a code comment is documentation, not a server the
         // extension talks to.
         let inBlockComment = false;
-        lines.forEach(line => {
+        lines.forEach((line, idx) => {
           const t = line.trimStart();
           const commentLine = t.length < 2000 && /^(\/\/|\/\*|\*)/.test(t);
           // Character ranges of this line that sit inside /* ... */ (string-aware; long
@@ -2546,10 +3375,22 @@ async function sendPrompt(text) {
           let ranges = [];
           if (line.length < 4000) ({ ranges, inBlock: inBlockComment } = blockCommentRanges(line, inBlockComment));
           for (const m of line.matchAll(urlRegex)) {
-            const inComment = commentLine || ranges.some(([a, b]) => m.index >= a && m.index < b) || afterLineComment(line.slice(0, m.index));
-            recordEndpoint(cleanUrl(m[0]), fileName, inComment ? { comment: true } : {});
+            const inComment = commentLine || (line.length < 4000 ? ranges.some(([a, b]) => m.index >= a && m.index < b) : inMinifiedBlockComment(line, m.index)) || afterLineComment(line.slice(0, m.index));
+            const loc = { line: idx + 1, offset: starts[idx] + m.index, endOffset: starts[idx] + m.index + m[0].length };
+            recordEndpoint(cleanUrl(m[0]), fileName, inComment ? { comment: true, loc } : { loc });
           }
         });
+      }
+
+      // Extension's own first-party domains (from homepage_url, store listing, auth endpoints
+      // and brand-matched domains) for scoping cookies.get / cookies.getAll calls.
+      const resolvedExtName = resolveI18n(manifest?.name, manifest, opts.locales);
+      const firstPartyDomains = deriveFirstPartyDomains(manifest, opts, endpointMap, resolvedExtName);
+
+      // Pass 2: sink, secret, obfuscation and gated-pattern scan
+      for (const [fileName, content] of fileEntries) {
+        const lines = lineCache.get(fileName);
+        const starts = fileLineStarts.get(fileName);
 
         const pageCode = inPageContext(fileName);
         const fileRole = roleOf(fileName) || (haveRoles ? (UI_NAME.test(rel(fileName)) ? 'extension page (by file name)' : 'unknown, judged as page code') : null);
@@ -2575,6 +3416,7 @@ async function sendPrompt(text) {
               if (pat.ignoreAt && pat.ignoreAt.test(line.slice(m.index, m.index + 60))) continue;
               if (pat.ignoreNear && pat.ignoreNear.test(line.slice(Math.max(0, m.index - 300), m.index + m[0].length + 300))) continue;
               if (pat.ignoreBefore && pat.ignoreBefore.test(line.slice(Math.max(0, m.index - 130), m.index))) continue;
+              if (pat.contextCheck && !pat.contextCheck(line, m.index, m[0])) continue;
 
               let severity = pat.severity;
               let indicator = pat.name;
@@ -2586,7 +3428,34 @@ async function sendPrompt(text) {
                 weight = 2;
                 feedsCapabilities = false;
               }
-              if (pat.pageOnly && !pageCode) {
+              // Scope cookies.get / cookies.getAll by target domain: a hardcoded literal
+              // pointing strictly at the extension's own first-party domain is routine auth
+              // state, not cross-site cookie exfiltration.
+              let benignDowngrade = false;
+              if (pat.name === 'cookies.get' || pat.name === 'cookies.getAll') {
+                const afterParen = sliceFrom(lines, idx, m.index + m[0].length, 600);
+                const target = extractCookieTarget(afterParen, pat.name === 'cookies.getAll');
+                if (target.kind === 'literal' && firstPartyDomains.has(registrableDomain(target.host))) {
+                  severity = 'LOW';
+                  indicator = 'Reads own-domain auth cookie';
+                  weight = 1;
+                  feedsCapabilities = false;
+                  benignDowngrade = true;
+                }
+              }
+              // Filter benign UI keyboard navigation/dismiss handlers (Escape, Enter, Tab,
+              // Arrow keys, Space) so modal-dismiss hooks don't fire as keyloggers.
+              if (pat.name === 'Keystroke listener') {
+                const matchOffset = starts[idx] + m.index;
+                if (isBenignUiKeyHandler(content, matchOffset, m[0].length)) {
+                  severity = 'LOW';
+                  indicator = 'UI keyboard navigation / dismiss listener';
+                  weight = 0;
+                  feedsCapabilities = false;
+                  benignDowngrade = true;
+                }
+              }
+              if (pat.pageOnly && !pageCode && !benignDowngrade) {
                 severity = 'LOW';
                 indicator = pat.uiName || `${pat.name} (extension’s own UI)`;
                 weight = 1;
@@ -2603,21 +3472,26 @@ async function sendPrompt(text) {
                 column: colOf(m.index),
                 index: m.index,
                 length: m[0].length,
-                snippet: evidenceAround(line, m.index, m[0].length)
+                snippet: evidenceAround(line, m.index, m[0].length),
+                ...(pat.name === 'Hex/Unicode Escape Sequence' ? { match: m[0] } : {})
               };
+
+              const loc = { line: idx + 1, offset: starts[idx] + m.index, endOffset: starts[idx] + m.index + m[0].length };
 
               // Gated patterns wait until the whole file has been read
               if (pat.gate) {
                 if (!gated.has(pat.name)) gated.set(pat.name, { pat, terms: new Set(), hits: [] });
                 const g = gated.get(pat.name);
                 g.terms.add(m[0]);
-                g.hits.push(finding);
+                g.hits.push({ finding, loc });
                 continue;
               }
 
-              if (pat.cat.includes('Obfuscation') || pat.cat.includes('Remote')) obfCount++;
-              else exfilCount++;
-              if (feedsCapabilities) noteIndicator(fileName, pat.name);
+              if (!benignDowngrade) {
+                if (pat.cat.includes('Obfuscation') || pat.cat.includes('Remote')) obfCount++;
+                else exfilCount++;
+              }
+              if (feedsCapabilities) noteIndicator(fileName, pat.name, loc);
               scoreOnce(indicator, weight);
               if (!canList(fileName, indicator)) continue;
               codeFindings.push(finding);
@@ -2634,9 +3508,10 @@ async function sendPrompt(text) {
                 if (!d) continue;
                 decoded = d.text;
               }
+              const loc = { line: idx + 1, offset: starts[idx] + m.index, endOffset: starts[idx] + m.index + m[0].length };
               if (!sp.publicKey) {
                 exfilCount++;
-                noteIndicator(fileName, 'Hardcoded secret');
+                noteIndicator(fileName, 'Hardcoded secret', loc);
               }
               scoreOnce('secret:' + sp.name, sp.weight);
               if (!canList(fileName, sp.name)) continue;
@@ -2650,6 +3525,7 @@ async function sendPrompt(text) {
                 column: colOf(m.index),
                 index: m.index,
                 length: m[0].length,
+                match: m[0],
                 snippet: evidenceAround(line, m.index, Math.min(m[0].length, 120)),
                 decoded,
                 nearUrl: nearestEndpoint(lines, idx, m.index, m[0].length)
@@ -2664,13 +3540,14 @@ async function sendPrompt(text) {
             const dec = decodeBase64Text(lit);
             const kind = dec ? classifyDecoded(dec.text) : null;
             if (kind) {
+              const loc = { line: idx + 1, offset: starts[idx] + m.index, endOffset: starts[idx] + m.index + m.length };
               if (!kind.info) {
                 if (kind.obf) obfCount++; else exfilCount++;
-                noteIndicator(fileName, kind.indicator);
+                noteIndicator(fileName, kind.indicator, loc);
               }
-              if (kind.secret) noteIndicator(fileName, 'Hardcoded secret');
+              if (kind.secret) noteIndicator(fileName, 'Hardcoded secret', loc);
               scoreOnce(kind.indicator, kind.weight);
-              if (kind.url) recordEndpoint(kind.url, fileName, { decoded: true });
+              if (kind.url) recordEndpoint(kind.url, fileName, { decoded: true, loc });
               if (!canList(fileName, kind.indicator)) continue;
               codeFindings.push({
                 severity: kind.severity,
@@ -2682,6 +3559,7 @@ async function sendPrompt(text) {
                 column: colOf(m.index),
                 index: m.index,
                 length: m.length,
+                match: lit,
                 snippet: evidenceAround(line, m.index, Math.min(m.length, 80)),
                 decoded: dec.text.length > 300 ? dec.text.slice(0, 300) + '…' : dec.text,
                 nearUrl: kind.wantsNear ? nearestEndpoint(lines, idx, m.index, m.length) : null
@@ -2711,6 +3589,7 @@ async function sendPrompt(text) {
               column: colOf(m.index),
               index: m.index,
               length: m.length,
+              match: lit,
               snippet: evidenceAround(line, m.index, Math.min(m.length, 80))
             });
           }
@@ -2719,32 +3598,35 @@ async function sendPrompt(text) {
         // Resolve gated patterns now that the whole file has been read
         for (const { pat, terms, hits } of gated.values()) {
           if (!pat.gate(terms)) continue;
-          for (const f of hits) {
+          for (const { finding: f, loc } of hits) {
             if (pat.cat.includes('Obfuscation') || pat.cat.includes('Remote')) obfCount++;
             else exfilCount++;
-            noteIndicator(fileName, pat.name);
+            noteIndicator(fileName, pat.name, loc);
             scoreOnce(pat.name, Math.min(pat.weight, 15));
             if (canList(fileName, pat.name)) codeFindings.push(f);
           }
         }
       }
 
-      // The same bundled code often ships in several files (one per page). Collapse
-      // identical findings into one entry that lists the other files.
+      // The same bundled code (such as an error-reporting DSN, client key, or shared
+      // library chunk) often ships in several files. Collapse identical findings (same
+      // rule + same matched/decoded value or snippet) into one entry listing the other files.
       {
         const byKey = new Map();
         const kept = [];
         for (const f of codeFindings) {
-          // Decoded value first: the same public key behind var hS=atob(...) and
-          // var OA=atob(...) is one finding, not fourteen
-          const key = f.indicator + '\u0000' + (f.decoded || f.snippet);
+          // Decoded or exact matched value first: an identical Sentry DSN or public key
+          // wrapped in different minified variable names across bundles is one finding.
+          const key = f.indicator + '\u0000' + (f.decoded || f.match || f.snippet);
           const first = byKey.get(key);
-          if (first && f.file !== first.file) {
-            first.alsoIn = first.alsoIn || [];
-            if (!first.alsoIn.includes(f.file)) first.alsoIn.push(f.file);
+          if (first) {
+            if (f.file !== first.file) {
+              first.alsoIn = first.alsoIn || [];
+              if (!first.alsoIn.includes(f.file)) first.alsoIn.push(f.file);
+            }
             continue;
           }
-          byKey.set(key, first || f);
+          byKey.set(key, f);
           kept.push(f);
         }
         codeFindings.length = 0;
@@ -2763,38 +3645,102 @@ async function sendPrompt(text) {
         addScore('surface', 'Names other platforms', expected ? 0 : 3);
       }
 
-      // Capability rules: per file first (strong evidence), then across the package
-      // (weaker: parts may talk through messaging), one severity lower.
+      // Capability rules: bundler-aware co-location per file first (requires same function,
+      // tight proximity, or shared variable/sink before escalating to HIGH/CRITICAL). Distant
+      // hits inside a bundled file or pieces split across files are capped as WEAK signals.
       const capabilities = [];
       const allIndicators = new Set();
       fileIndicators.forEach(set => set.forEach(x => allIndicators.add(x)));
       const LOWER = { CRITICAL: 'HIGH', HIGH: 'MEDIUM', MEDIUM: 'LOW', LOW: 'LOW' };
       const CAP_WEIGHT = { CRITICAL: 15, HIGH: 10, MEDIUM: 5, LOW: 2 };
+      const fileSpanCaches = new Map();
+      const fileIdCaches = new Map();
+      const groupLocsInFile = (fileName, group) => {
+        const m = fileIndicatorLocs.get(fileName);
+        if (!m) return [];
+        const out = [];
+        for (const n of group) {
+          const arr = m.get(n);
+          if (arr) out.push(...arr);
+        }
+        out.sort((a, b) => a.offset - b.offset);
+        return out;
+      };
+      const fileCoLocated = (fileName, rule) => {
+        const src = jsFiles[fileName] || '';
+        const lines = lineCache.get(fileName) || [];
+        if (!fileSpanCaches.has(fileName)) fileSpanCaches.set(fileName, new Map());
+        if (!fileIdCaches.has(fileName)) fileIdCaches.set(fileName, new Map());
+        const sc = fileSpanCaches.get(fileName);
+        const ic = fileIdCaches.get(fileName);
+        const groups = rule.all.map(g => groupLocsInFile(fileName, g));
+        if (groups.some(g => !g.length)) return false;
+        if (groups.length === 2) return groupsCoLocated(src, lines, groups[0], groups[1], sc, ic);
+        if (groups.length === 3) {
+          const l02 = groupsCoLocated(src, lines, groups[0], groups[2], sc, ic);
+          const l12 = groupsCoLocated(src, lines, groups[1], groups[2], sc, ic);
+          if (l02 && l12) return true;
+          if ((l02 || l12) && groupsCoLocated(src, lines, groups[0], groups[1], sc, ic)) return true;
+          return false;
+        }
+        for (let i = 0; i < groups.length - 1; i++) {
+          if (!groupsCoLocated(src, lines, groups[i], groups[groups.length - 1], sc, ic)) return false;
+        }
+        return true;
+      };
+
       for (const rule of CAPABILITY_RULES) {
+        if (rule.id === 'telemetry') {
+          if (!telemetrySdksSeen.size) continue;
+          const sdkEntries = [...telemetrySdksSeen.values()];
+          const files = [...new Set(sdkEntries.flatMap(e => [...e.files]))];
+          const evidence = sdkEntries.flatMap(e => [...e.domains].map(d => `${d} (${e.name})`));
+          const scope = sdkEntries.length === 1
+            ? `Third-party ${sdkEntries[0].kind === 'feature-flag' ? 'feature-flag / telemetry' : sdkEntries[0].kind === 'observability' ? 'error-tracking / telemetry' : 'analytics / telemetry'} SDK (${sdkEntries[0].name})`
+            : `${sdkEntries.length} third-party telemetry / feature-flag SDKs (${sdkEntries.map(e => e.name).join(', ')})`;
+          capabilities.push({ id: rule.id, title: rule.title, severity: rule.severity, desc: rule.desc, scope, files, evidence, expected: false, purposeNote: null, crossFile: false, distantInFile: false, weak: false });
+          // Domains are already scored per unique host under trackerScore above.
+          continue;
+        }
         const satisfied = (set) => rule.all.every(group => group.some(n => set.has(n)));
         const evidenceIn = (set) => rule.all.flatMap(group => group.filter(n => set.has(n)));
         const sameFile = [...fileIndicators].filter(([, set]) => satisfied(set)).map(([f]) => f);
-        let severity, scope, files, evidence;
-        if (sameFile.length) {
+        const strongFiles = sameFile.filter(f => fileCoLocated(f, rule));
+        const distantFiles = sameFile.filter(f => !strongFiles.includes(f));
+        let severity, scope, files, evidence, crossFile = false, distantInFile = false, weak = false;
+        if (strongFiles.length) {
           severity = rule.severity;
-          scope = sameFile.length === 1 ? 'In one file' : `In ${sameFile.length} files`;
-          files = sameFile;
-          evidence = [...new Set(sameFile.flatMap(f => evidenceIn(fileIndicators.get(f))))];
+          scope = strongFiles.length === 1 ? 'Co-located in one file' : `Co-located in ${strongFiles.length} files`;
+          files = strongFiles;
+          evidence = [...new Set(strongFiles.flatMap(f => evidenceIn(fileIndicators.get(f))))];
+        } else if (distantFiles.length) {
+          // Pieces sit in the same file (typical of Vite/Webpack/Rollup bundles) but not
+          // in the same function, tight proximity or sharing a variable/sink: cap as WEAK.
+          severity = 'LOW';
+          distantInFile = true;
+          weak = true;
+          files = distantFiles;
+          evidence = [...new Set(distantFiles.flatMap(f => evidenceIn(fileIndicators.get(f))))];
+          const bundled = distantFiles.some(f => isBundledSource(jsFiles[f] || '', lineCache.get(f) || []));
+          scope = bundled
+            ? (distantFiles.length === 1 ? 'In one bundled file, in separate functions/modules (weak signal)' : `In ${distantFiles.length} bundled files, in separate functions/modules (weak signal)`)
+            : (distantFiles.length === 1 ? 'In one file, far apart without a shared function or variable (weak signal)' : `In ${distantFiles.length} files, far apart without a shared function or variable (weak signal)`);
         } else if (satisfied(allIndicators)) {
           // Each piece exists somewhere, but never together in one file. In a large
           // extension that's almost guaranteed, so it's listed as weak evidence: low
           // severity, one point, and kept out of the verdict and the policy check.
           severity = 'LOW';
+          crossFile = true;
+          weak = true;
           evidence = evidenceIn(allIndicators);
           files = [...fileIndicators].filter(([, set]) => evidence.some(e => set.has(e))).map(([f]) => f);
           scope = `Pieces found in ${files.length} separate files`;
         } else {
           continue;
         }
-        const crossFile = !sameFile.length;
         const purposeNote = profile && profile.caps[rule.id] ? profile.caps[rule.id] : null;
-        capabilities.push({ id: rule.id, title: rule.title, severity, desc: rule.desc, scope, files, evidence, expected: !!purposeNote, purposeNote, crossFile });
-        const w = crossFile ? 1 : CAP_WEIGHT[severity];
+        capabilities.push({ id: rule.id, title: rule.title, severity, desc: rule.desc, scope, files, evidence, expected: !!purposeNote, purposeNote, crossFile, distantInFile, weak });
+        const w = weak ? 1 : CAP_WEIGHT[severity];
         scoreOnce('capability:' + rule.id, purposeNote ? Math.round(w * EXPECTED_WEIGHT) : w);
       }
       const sevRank = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
@@ -2857,7 +3803,8 @@ async function sendPrompt(text) {
           : { id: null, label: null, source: purposeSource },
         // What the stated purpose doesn't explain: the part "it's designed that way" can't answer
         beyondPurpose: profile ? [
-          ...capabilities.filter(c => !c.expected && !c.crossFile).map(c => c.title),
+          ...capabilities.filter(c => !c.expected && !c.weak && !c.crossFile).map(c =>
+            c.id === 'telemetry' ? `${c.title} (${c.evidence.slice(0, 4).join(', ')})` : c.title),
           ...permFindings.filter(p => !p.expected && (p.severity === 'CRITICAL' || p.severity === 'HIGH')).map(p => `${p.permission} permission`)
         ] : [],
         capabilities,
@@ -2940,9 +3887,10 @@ async function sendPrompt(text) {
         : '';
 
       const caps = report.capabilities || [];
-      const capsWeak = caps.filter(c => c.crossFile);
-      const capsBeyond = caps.filter(c => !c.expected && !c.crossFile);
-      const capsExpected = caps.filter(c => c.expected && !c.crossFile);
+      const isWeakCap = (c) => !!(c.weak || c.crossFile || c.distantInFile);
+      const capsWeak = caps.filter(isWeakCap);
+      const capsBeyond = caps.filter(c => !c.expected && !isWeakCap(c));
+      const capsExpected = caps.filter(c => c.expected && !isWeakCap(c));
       document.getElementById('badge-cap-count').textContent = pur.id
         ? `${capsBeyond.length} beyond its purpose, ${capsExpected.length} expected`
         : plural(caps.length - capsWeak.length, 'pattern', 'patterns');
@@ -2957,21 +3905,25 @@ async function sendPrompt(text) {
       let capsMarkup;
       const strong = caps.length - capsWeak.length;
       if (!strong) {
-        capsMarkup = empty('No dangerous combinations in any single file. Individual findings below may still matter.');
+        capsMarkup = empty('No strongly co-located dangerous combinations found. Individual findings below may still matter.');
       } else if (pur.id) {
         capsMarkup =
           `<li class="group-head">Beyond its stated purpose</li>` +
           (capsBeyond.length ? capsBeyond.map(capHtml).join('') : empty(`Nothing here: every combination found is explained by it being ${escapeHtml(forPurpose)}.`)) +
           (capsExpected.length ? `<li class="group-head">Expected for ${escapeHtml(forPurpose)}</li>` + capsExpected.map(capHtml).join('') : '');
       } else {
-        capsMarkup = caps.filter(c => !c.crossFile).map(capHtml).join('');
+        capsMarkup = caps.filter(c => !isWeakCap(c)).map(capHtml).join('');
       }
-      // Weak evidence: each piece exists, but in different files. Collapsed by default.
+      // Weak evidence: pieces in separate files or distant modules of a bundle. Collapsed by default.
       if (capsWeak.length) {
+        const hasDistant = capsWeak.some(c => c.distantInFile);
+        const weakLabel = hasDistant
+          ? `${plural(capsWeak.length, 'weak combination', 'weak combinations')} in distant parts of a bundle or separate files (weak evidence, not scored)`
+          : `${plural(capsWeak.length, 'combination', 'combinations')} only possible if separate files work together (weak evidence, not scored)`;
         capsMarkup += `
           <li>
             <details>
-              <summary class="caption" style="cursor: pointer; min-height: 44px; display: list-item; padding-block: var(--s-2)">${plural(capsWeak.length, 'combination', 'combinations')} only possible if separate files work together (weak evidence, not scored)</summary>
+              <summary class="caption" style="cursor: pointer; min-height: 44px; display: list-item; padding-block: var(--s-2)">${weakLabel}</summary>
               <ul class="findings" style="margin-top: var(--s-3)">${capsWeak.map(capHtml).join('')}</ul>
             </details>
           </li>`;
@@ -2998,7 +3950,7 @@ async function sendPrompt(text) {
       const refsHtml = refs.length ? `
           <li>
             <details>
-              <summary class="caption" style="cursor: pointer; min-height: 44px; display: list-item; padding-block: var(--s-2)">${plural(refs.length, 'link', 'links')} set aside: documentation, links in code comments, library pages and reserved names</summary>
+              <summary class="caption" style="cursor: pointer; min-height: 44px; display: list-item; padding-block: var(--s-2)">${plural(refs.length, 'link', 'links')} set aside: documentation, links in code comments, library pages, app store / OS links and reserved names</summary>
               <ul class="findings" style="margin-top: var(--s-3); gap: var(--s-2)">
                 ${refs.map(r => `<li><div class="where">${escapeHtml(r.url)}</div><div class="caption">${r.why ? `${escapeHtml(r.why[0].toUpperCase() + r.why.slice(1))}, in` : 'Found in'} ${escapeHtml(r.file)}</div></li>`).join('')}
               </ul>
@@ -3007,7 +3959,7 @@ async function sendPrompt(text) {
       document.getElementById('list-endpoints').innerHTML = (report.endpoints.length
         ? report.endpoints.map(ep => `
           <li>
-            <div class="finding-head"><span class="finding-title">${escapeHtml(ep.domain)}</span><span class="row" style="gap: var(--s-1)">${ep.isTracker ? (ep.trackerExpected ? `<span class="tag">known tracker</span>${expectedTag}` : severityBadgeHtml('HIGH', ', known tracker')) : ''}${ep.platform ? `<span class="tag">other platform</span>` : ''}${ep.decoded ? `<span class="tag">hidden in Base64</span>` : ''}</span></div>
+            <div class="finding-head"><span class="finding-title">${escapeHtml(ep.domain)}</span><span class="row" style="gap: var(--s-1)">${ep.isTracker ? (ep.trackerExpected ? `<span class="tag">${ep.telemetrySdk ? escapeHtml(`${ep.telemetrySdk.name} SDK`) : 'known tracker'}</span>${expectedTag}` : severityBadgeHtml('HIGH', ep.telemetrySdk ? `, ${ep.telemetrySdk.name} (${ep.telemetrySdk.kind === 'feature-flag' ? 'feature-flag / telemetry SDK' : 'telemetry SDK'})` : ', known tracker')) : ''}${ep.platform ? `<span class="tag">other platform</span>` : ''}${ep.decoded ? `<span class="tag">hidden in Base64</span>` : ''}</span></div>
             <div class="where">${escapeHtml(ep.url)}</div>
             <div class="caption">Found in ${escapeHtml(ep.file)}</div>
           </li>`).join('')
@@ -3018,7 +3970,7 @@ async function sendPrompt(text) {
           <li>
             <div class="finding-head"><span class="finding-title">${escapeHtml(c.indicator)}</span><span class="row" style="gap: var(--s-1)">${c.expected ? expectedTag : ''}${severityBadgeHtml(c.severity)}</span></div>
             <div class="where">${escapeHtml(c.file)}${c.line === '—' ? '' : `, line ${c.line}`}${c.column ? `, column ${c.column}` : ''}${c.category ? `, ${escapeHtml(c.category.toLowerCase())}` : ''}${c.role ? `, runs as ${escapeHtml(c.role)}` : ''}</div>
-            ${c.alsoIn ? `<p class="caption">Same code also in ${c.alsoIn.length === 1 ? escapeHtml(c.alsoIn[0]) : `${c.alsoIn.length} other files: ${c.alsoIn.map(escapeHtml).join(', ')}`}</p>` : ''}
+            ${c.alsoIn ? `<p class="caption">Also found in ${c.alsoIn.length === 1 ? escapeHtml(c.alsoIn[0]) : `${c.alsoIn.length} other files: ${c.alsoIn.map(escapeHtml).join(', ')}`}</p>` : ''}
             ${c.snippet ? `<pre class="evidence">${escapeHtml(c.snippet)}</pre>` : ''}
             ${c.decoded ? `<div class="decoded-label">Decodes to</div><pre class="evidence">${escapeHtml(c.decoded)}</pre>` : ''}
             ${c.nearUrl ? `<p class="caption">Nearest endpoint in the code: <code>${escapeHtml(c.nearUrl)}</code></p>` : ''}
@@ -3093,7 +4045,7 @@ async function sendPrompt(text) {
     const NEG = "(?:do(?:es)?\\s+not|don['’]t|doesn['’]t|never|will\\s+not|won['’]t|cannot|can['’]t|not|no\\s+longer)";
     const negClaim = (verbs, objects) => new RegExp(`\\b${NEG}\\s+(?:\\S+\\s+){0,4}?(?:${verbs})\\w*\\b(?:\\s+\\S+){0,6}?\\s+(?:${objects})`, 'i');
 
-    const capEvidence = (r, ids) => (r.capabilities || []).filter(c => ids.includes(c.id) && !c.crossFile)
+    const capEvidence = (r, ids) => (r.capabilities || []).filter(c => ids.includes(c.id) && !c.weak && !c.crossFile)
       .map(c => ({ text: `${c.title} (${c.scope.toLowerCase()}: ${c.files.slice(0, 2).join(', ')})`, expected: !!c.expected }));
     const permEvidence = (r, perms) => (r.permissions || []).filter(p => perms.includes(p.permission))
       .map(p => ({ text: `Requests the ${p.permission} permission`, expected: !!p.expected }));
@@ -3112,6 +4064,20 @@ async function sendPrompt(text) {
       return [{ text: `Makes network calls (${sinks.slice(0, 2).map(s => s.text).join('; ')})${hosts.length ? ` and names ${hosts.length} server${hosts.length === 1 ? '' : 's'}, such as ${hosts.slice(0, 3).join(', ')}` : ''}`, expected: false }];
     };
 
+    const telemetryEvidence = (r) => {
+      const seen = new Set();
+      return (r.endpoints || [])
+        .filter(e => e.isTracker && !e.trackerExpected && !e.decoded)
+        .filter(e => { if (seen.has(e.domain)) return false; seen.add(e.domain); return true; })
+        .slice(0, 5)
+        .map(e => ({
+          text: e.telemetrySdk
+            ? `Contacts third-party ${e.telemetrySdk.kind === 'feature-flag' ? 'feature-flag / telemetry' : e.telemetrySdk.kind === 'observability' ? 'error-tracking / telemetry' : 'analytics / telemetry'} SDK ${e.telemetrySdk.name} (${e.domain})`
+            : `Names the tracker ${e.domain}`,
+          expected: false
+        }));
+    };
+
     const POLICY_TOPICS = [
       { id: 'browsing', label: 'browsing history',
         claims: [negClaim('collect|track|record|monitor|log|store|sell|share|access|see|read|transmit|send|gather',
@@ -3126,18 +4092,19 @@ async function sendPrompt(text) {
         claims: [negClaim('read|collect|access|use|store|share|sell|transmit|send', 'cookies')],
         evidence: (r) => [...capEvidence(r, ['session']), ...permEvidence(r, ['cookies']), ...findingEvidence(r, ['cookies.getAll', 'cookies.get', 'document.cookie read'])] },
       { id: 'thirdparty', label: 'sharing with third parties',
-        claims: [negClaim('sell|share|rent|trade|disclose|transfer|provide|give',
+        claims: [negClaim('sell|share|rent|trade|disclose|transfer|provide|give|send|transmit',
           "third[\\s-]+part(?:y|ies)|advertis\\w*|data\\s+brokers?|partners|marketers|other\\s+companies")],
         evidence: (r) => [...capEvidence(r, ['panel']), ...findingEvidence(r, ['Panel / clickstream metadata', 'Session replay recorder']),
-          ...(r.endpoints || []).filter(e => e.isTracker && !e.trackerExpected).slice(0, 3).map(e => ({ text: `Names the tracker ${e.domain}`, expected: false }))] },
+          ...telemetryEvidence(r)] },
       { id: 'tracking', label: 'tracking and analytics',
         claims: [/\b(?:no|zero|without|free\s+of|do(?:es)?\s+not\s+use|don['’]t\s+use|never\s+use|not\s+use)\s+(?:\S+\s+){0,2}?(?:tracking|trackers?|analytics|telemetry)\b/i,
+          negClaim('collect|send|transmit|share|use|include|embed', 'telemetry|analytics|trackers?|tracking|crash\\s+reports?|diagnostics?'),
           negClaim('track|monitor|profile|fingerprint', 'you|users?|your\\s+activity')],
-        evidence: (r) => [...(r.endpoints || []).filter(e => e.isTracker && !e.trackerExpected).slice(0, 3).map(e => ({ text: `Names the tracker ${e.domain}`, expected: false })),
+        evidence: (r) => [...telemetryEvidence(r),
           ...findingEvidence(r, ['navigator.sendBeacon', 'Session replay recorder', 'Fingerprinting API', 'Uninstall tracking URL'])] },
       { id: 'local', label: 'data staying on your device',
         claims: [/\b(?:never\s+leaves?|stays?\s+(?:on|in)\s+your\s+(?:device|browser|computer)|(?:stored|processed|kept)\s+(?:only\s+)?(?:locally|on\s+your\s+(?:device|computer))|works\s+(?:fully\s+|completely\s+)?offline|nothing\s+is\s+(?:ever\s+)?(?:sent|uploaded|transmitted)|no\s+data\s+(?:is\s+)?(?:ever\s+)?(?:sent|uploaded|transmitted|leaves))/i],
-        evidence: (r) => [...networkEvidence(r), ...capEvidence(r, ['input', 'session', 'activity', 'harvest', 'screen', 'panel'])] },
+        evidence: (r) => [...networkEvidence(r), ...capEvidence(r, ['input', 'session', 'activity', 'harvest', 'screen', 'panel', 'telemetry'])] },
       { id: 'personal', label: 'personal data',
         claims: [negClaim('collect|gather|store|transmit|send|share|sell|upload|harvest|record',
           "(?:any\\s+)?(?:personal(?:ly\\s+identifiable)?|private|user|your)\\s+(?:data|information|info)|any\\s+(?:data|information)|data\\s+about\\s+you")],
@@ -3243,7 +4210,7 @@ async function sendPrompt(text) {
     function shareSummary(r) {
       const cut = (s, n) => (typeof s === 'string' && s.length > n ? s.slice(0, n - 1) + '…' : s);
       const si = (s) => Math.max(0, SEV_ORDER.indexOf(s));
-      const strongCaps = (r.capabilities || []).filter(c => !c.crossFile);
+      const strongCaps = (r.capabilities || []).filter(c => !c.weak && !c.crossFile);
       const hosts = new Map();
       for (const e of r.endpoints || []) {
         if (e.decoded || hosts.has(e.domain)) continue;
@@ -3286,7 +4253,11 @@ async function sendPrompt(text) {
         capabilities: caps,
         permissions: perms,
         attackSurface: (Array.isArray(c.a) ? c.a : []).map(row => ({ title: String(row[0]), severity: sv(row[1]), detail: '', id: 'shared', expected: !!row[2] })),
-        endpoints: (Array.isArray(c.e) ? c.e : []).map(row => ({ url: `https://${row[0]}`, domain: String(row[0]), isTracker: !!(row[1] & 1), trackerExpected: !!(row[1] & 2), platform: row[1] & 4 ? 'platform' : null, file: '' })),
+        endpoints: (Array.isArray(c.e) ? c.e : []).map(row => {
+          const dom = String(row[0]);
+          const sdk = telemetrySdkOf(dom);
+          return { url: `https://${dom}`, domain: dom, isTracker: !!(row[1] & 1), trackerExpected: !!(row[1] & 2), telemetrySdk: sdk ? { name: sdk.name, kind: sdk.kind } : null, platform: row[1] & 4 ? 'platform' : null, file: '' };
+        }),
         codeFindings: (Array.isArray(c.f) ? c.f : []).map(row => ({ indicator: String(row[0]), severity: sv(row[1]), file: String(row[2]), line: typeof row[3] === 'number' ? row[3] : '—', expected: !!row[4], category: '', snippet: '' })),
         policyCheck: Array.isArray(c.o) ? { claims: c.o.map(row => ({ sentence: String(row[1]), topics: [], verdict: row[0] === 1 ? 'can' : row[0] === 2 ? 'expected' : 'not-seen', evidence: [] })) } : null,
         store: Array.isArray(c.st) ? { dailyUsers: c.st[0], rating: c.st[1], ratingCount: c.st[2], lastUpdated: c.st[3] || null, recommended: !!c.st[4], authors: c.st[5] ? String(c.st[5]).split(', ') : [] } : null
@@ -3350,10 +4321,10 @@ async function sendPrompt(text) {
         purpose: r.purpose && typeof r.purpose === 'object' ? { id: str(r.purpose.id) || null, label: str(r.purpose.label) || null, article: str(r.purpose.article, 'a'), short: str(r.purpose.short) || null, source: str(r.purpose.source, 'none'), why: str(r.purpose.why) } : { id: null, source: 'none' },
         beyondPurpose: (Array.isArray(r.beyondPurpose) ? r.beyondPurpose : []).map(x => str(x)).filter(Boolean),
         stats: { exfil: num(r.stats && r.stats.exfil) || 0, obf: num(r.stats && r.stats.obf) || 0 },
-        capabilities: arr(r.capabilities).map(c => ({ id: str(c.id), title: str(c.title), severity: sev(c.severity), desc: str(c.desc), scope: str(c.scope), files: (c.files || []).map(f => str(f)), evidence: (c.evidence || []).map(e => str(e)), expected: c.expected === true, crossFile: c.crossFile === true, purposeNote: c.purposeNote && typeof c.purposeNote === 'object' ? { uses: str(c.purposeNote.uses), check: str(c.purposeNote.check) } : null })),
+        capabilities: arr(r.capabilities).map(c => ({ id: str(c.id), title: str(c.title), severity: sev(c.severity), desc: str(c.desc), scope: str(c.scope), files: (c.files || []).map(f => str(f)), evidence: (c.evidence || []).map(e => str(e)), expected: c.expected === true, crossFile: c.crossFile === true, distantInFile: c.distantInFile === true, weak: c.weak === true || c.crossFile === true || c.distantInFile === true, purposeNote: c.purposeNote && typeof c.purposeNote === 'object' ? { uses: str(c.purposeNote.uses), check: str(c.purposeNote.check) } : null })),
         permissions: arr(r.permissions).map(x => ({ permission: str(x.permission), severity: sev(x.severity), desc: str(x.desc), expected: x.expected === true })),
         attackSurface: arr(r.attackSurface).map(s => ({ severity: sev(s.severity), title: str(s.title), detail: str(s.detail), id: str(s.id) || null, expected: s.expected === true })),
-        endpoints: arr(r.endpoints).map(e => ({ url: str(e.url), domain: str(e.domain), isTracker: e.isTracker === true, trackerExpected: e.trackerExpected === true, platform: str(e.platform) || null, decoded: e.decoded === true, file: str(e.file) })),
+        endpoints: arr(r.endpoints).map(e => ({ url: str(e.url), domain: str(e.domain), isTracker: e.isTracker === true, trackerExpected: e.trackerExpected === true, telemetrySdk: e.telemetrySdk && typeof e.telemetrySdk === 'object' ? { name: str(e.telemetrySdk.name), kind: str(e.telemetrySdk.kind) } : null, platform: str(e.platform) || null, decoded: e.decoded === true, file: str(e.file) })),
         codeFindings: arr(r.codeFindings).map(c => ({ severity: sev(c.severity), category: str(c.category), indicator: str(c.indicator), file: str(c.file), role: str(c.role) || null,
           line: typeof c.line === 'number' ? Math.round(c.line) : '—', column: typeof c.column === 'number' ? Math.round(c.column) : null, snippet: str(c.snippet),
           alsoIn: Array.isArray(c.alsoIn) ? c.alsoIn.map(f => str(f)) : undefined, expected: c.expected === true, nearUrl: str(c.nearUrl) || null, decoded: str(c.decoded) || null })),
@@ -3526,7 +4497,7 @@ async function sendPrompt(text) {
           ] : []),
           ``,
           `## What the Code Adds Up To (${(r.capabilities || []).length})`,
-          ...(r.capabilities || []).map(c => `- **[${c.severity}]**${c.crossFile ? ' **[WEAK: pieces in separate files]**' : ''}${c.expected ? ' **[EXPECTED]**' : ''} ${c.title}. ${c.desc}${c.expected && c.purposeNote ? `\n  Why ${r.purpose.article} ${r.purpose.label} uses it: ${c.purposeNote.uses} What to check: ${c.purposeNote.check}` : ''}\n  ${c.scope}: ${c.evidence.join(', ')}. Files: ${c.files.join(', ')}`),
+          ...(r.capabilities || []).map(c => `- **[${c.severity}]**${c.crossFile ? ' **[WEAK: pieces in separate files]**' : c.distantInFile ? ' **[WEAK: distant in bundled file]**' : ''}${c.expected ? ' **[EXPECTED]**' : ''} ${c.title}. ${c.desc}${c.expected && c.purposeNote ? `\n  Why ${r.purpose.article} ${r.purpose.label} uses it: ${c.purposeNote.uses} What to check: ${c.purposeNote.check}` : ''}\n  ${c.scope}: ${c.evidence.join(', ')}. Files: ${c.files.join(', ')}`),
           ``,
           `## Flagged Permissions (${r.permissions.length})`,
           ...r.permissions.map(p => `- **[${p.severity}]**${p.expected ? ' **[EXPECTED]**' : ''} \`${p.permission}\`: ${p.desc}`),
@@ -3535,12 +4506,12 @@ async function sendPrompt(text) {
           ...r.attackSurface.map(s => `- **[${s.severity}]**${s.expected ? ' **[EXPECTED]**' : ''} ${s.title}: ${s.detail}`),
           ``,
           `## Extracted Endpoints (${r.endpoints.length})`,
-          ...r.endpoints.map(e => `- ${e.isTracker ? '**[TRACKER]** ' : ''}${e.platform ? '**[OTHER PLATFORM]** ' : ''}${e.decoded ? '**[HIDDEN IN BASE64]** ' : ''}${mdCode(e.url)} (${e.file})`),
+          ...r.endpoints.map(e => `- ${e.telemetrySdk ? `**[${e.telemetrySdk.kind === 'feature-flag' ? 'FEATURE-FLAG / TELEMETRY SDK' : 'TELEMETRY SDK'}: ${e.telemetrySdk.name}]** ` : e.isTracker ? '**[TRACKER]** ' : ''}${e.platform ? '**[OTHER PLATFORM]** ' : ''}${e.decoded ? '**[HIDDEN IN BASE64]** ' : ''}${mdCode(e.url)} (${e.file})`),
           ``,
           `## Code Findings (${r.codeFindings.length})`,
           ...r.codeFindings.map(c => [
             `- **[${c.severity}]**${c.expected ? ' **[EXPECTED]**' : ''} ${c.indicator} (${mdCode(where(c))})${c.role ? `, runs as ${c.role}` : ''}`,
-            ...(c.alsoIn ? [`  Same code also in: ${c.alsoIn.join(', ')}`] : []),
+            ...(c.alsoIn ? [`  Also found in ${c.alsoIn.length === 1 ? c.alsoIn[0] : `${c.alsoIn.length} other files: ${c.alsoIn.join(', ')}`}`] : []),
             `  ${mdCode(c.snippet)}`,
             ...(c.decoded ? [`  Decodes to: ${mdCode(c.decoded)}`] : []),
             ...(c.nearUrl ? [`  Nearest endpoint: ${mdCode(c.nearUrl)}`] : [])
@@ -3548,7 +4519,7 @@ async function sendPrompt(text) {
           ...(refs.length ? [
             ``,
             `## Library and Documentation Links Set Aside (${refs.length})`,
-            `XML namespaces, framework docs and repo pages bundled with libraries. Not scored.`,
+            `XML namespaces, framework docs, licence/repo pages and app store or OS links. Not scored.`,
             ...refs.map(e => `- ${mdCode(e.url)} (${e.file})`)
           ] : [])
         ].join('\n');
