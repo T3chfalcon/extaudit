@@ -855,6 +855,7 @@
       if (h === 'chrome.google.com' && /^\/webstore(\/|$)/i.test(p)) return true;
       if (h === 'chromewebstore.google.com') return true;
       if (h === 'microsoftedge.microsoft.com' && /^\/addons(\/|$)/i.test(p)) return true;
+      if (h === 'addons.opera.com') return true;
       if (/(^|\.)microsoft\.com$/.test(h) && /^\/(?:[a-z]{2}-[a-z]{2}\/)?windows(?:[-/\d]|$)/i.test(p)) return true;
       if (/(^|\.)apple\.com$/.test(h) && /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?macos(?:[-/\d]|$)/i.test(p)) return true;
       return false;
@@ -2015,7 +2016,10 @@ async function sendPrompt(text) {
         desc: "URLs for social or shopping sites appear alongside script injection, tab access or network calls." },
       { id: 'telemetry', title: "Connects to third-party telemetry/feature-flag service", severity: 'MEDIUM',
         all: [['Third-party telemetry or feature-flag SDK']],
-        desc: "Hard-coded endpoints for third-party telemetry, analytics, error-tracking or feature-flag SDKs (such as LaunchDarkly, Segment, Amplitude, Mixpanel, PostHog, Sentry or Datadog) appear in the code. Even when used for feature flags or diagnostics, these services receive requests and metadata from your browser." }
+        desc: "Hard-coded endpoints for third-party telemetry, analytics, error-tracking or feature-flag SDKs (such as LaunchDarkly, Segment, Amplitude, Mixpanel, PostHog, Sentry or Datadog) appear in the code. Even when used for feature flags or diagnostics, these services receive requests and metadata from your browser." },
+      { id: 'gpu_fp', title: "Queries GPU hardware identifiers (WebGL fingerprinting)", severity: 'MEDIUM',
+        all: [['Device / GPU Fingerprinting']],
+        desc: "Queries WebGL debug renderer/vendor identifiers (WEBGL_debug_renderer_info, UNMASKED_VENDOR_WEBGL, UNMASKED_RENDERER_WEBGL), which expose your graphics hardware model and can be used to fingerprint your device." }
     ];
 
     // ---------------------------------------------------------------------------
@@ -2996,9 +3000,13 @@ async function sendPrompt(text) {
         // A call reads your location; assigning or saving the function is spoofing it
         { name: 'Geolocation', regex: /navigator\.geolocation\.(?:getCurrentPosition|watchPosition)\s*\(/, severity: 'HIGH', cat: 'Surveillance', weight: 12 },
         { name: 'Camera or microphone', regex: /getUserMedia\s*\(/, severity: 'HIGH', cat: 'Surveillance', weight: 12 },
+        // Dedicated GPU hardware fingerprinting rule: querying unmasked WebGL GPU strings is
+        // active device fingerprinting, distinct from benign 2D canvas icon rendering.
+        { name: 'Device / GPU Fingerprinting', inStrings: true, regex: /\b(?:WEBGL_debug_renderer_info|UNMASKED_VENDOR_WEBGL|UNMASKED_RENDERER_WEBGL)\b/, severity: 'MEDIUM', cat: 'Fingerprinting', weight: 8 },
         // Calls only: a bare "OfflineAudioContext" string in a globals list is not a fingerprint.
         // rrweb's canvas capture (rr_dataURL) is reported as session replay instead.
-        { name: 'Fingerprinting API', pageOnly: true, uiName: 'Canvas or audio API in the extension’s own pages', regex: /\.toDataURL\s*\(|\.getImageData\s*\(|\b(?:new\s+)?(?:webkit)?OfflineAudioContext\s*\(|\bgetParameter\s*\(\s*[\w$]{0,40}\.?(?:UNMASKED_|RENDERER|VENDOR)|getBattery\s*\(|\benumerateDevices\s*\(/, ignoreNear: /rr_dataURL|rrweb/, severity: 'MEDIUM', cat: 'Fingerprinting', weight: 8 },
+        // Excludes UNMASKED_* WebGL debug constants, which are handled by Device / GPU Fingerprinting above.
+        { name: 'Fingerprinting API', pageOnly: true, uiName: 'Canvas or audio API in the extension’s own pages', regex: /\.toDataURL\s*\(|\.getImageData\s*\(|\b(?:new\s+)?(?:webkit)?OfflineAudioContext\s*\(|\bgetParameter\s*\(\s*(?:[\w$]{1,40}\.)?(?:RENDERER|VENDOR)\b|getBattery\s*\(|\benumerateDevices\s*\(/, ignoreNear: /rr_dataURL|rrweb/, severity: 'MEDIUM', cat: 'Fingerprinting', weight: 8 },
         // Session replay: records the page (DOM, inputs, mouse) like a video
         // The recorder's API in use (init calls, config keys), not tracker names in a blocklist
         { name: 'Session replay recorder', regex: /\brr_dataURL\b|\brrweb(?:Record)?\s*\(|\brrweb\.record\s*\(|__rrweb__|\bblockClass\s*:\s*['"]rr-block['"]|\bLogRocket\.init\s*\(|\bFS\.identify\s*\(|\b_hjSettings\s*=|\bclarity\s*\(\s*['"]set['"]|\breplaysSessionSampleRate\s*:|\bstartSessionRecording\s*\(/, severity: 'HIGH', cat: 'Surveillance', weight: 12 },
@@ -3233,6 +3241,18 @@ async function sendPrompt(text) {
         return !UI_NAME.test(rel(file));
       };
 
+      // Standard Base64-encoded ASN.1 SubjectPublicKeyInfo (SPKI) public key prefixes
+      // (embedded for crypto.subtle.importKey signature verification — public by design).
+      const SPKI_PUBLIC_KEY_PREFIXES = [
+        'MFwwDQYJKoZIhvc',                         // 512-bit RSA
+        'MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQ',  // 1024-bit RSA
+        'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A',        // 2048-bit RSA
+        'MIICIjANBgkqhkiG9w0BAQEFAAOCAg8A',        // 4096-bit RSA
+        'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE',    // ECDSA P-256
+        'MCowBQYDK2VwAyEA'                         // Ed25519
+      ];
+      const isSpkiPublicKey = (s) => SPKI_PUBLIC_KEY_PREFIXES.some(p => s.startsWith(p));
+
       // Character-set tables like "ABCDEFGHIJ…0123456789+/" are high-entropy but not secrets
       const looksLikeAlphabet = (s) => {
         let run = 1;
@@ -3455,6 +3475,10 @@ async function sendPrompt(text) {
                   benignDowngrade = true;
                 }
               }
+              if (pat.name === 'Device / GPU Fingerprinting' && pageCode) {
+                severity = 'HIGH';
+                weight = 12;
+              }
               if (pat.pageOnly && !pageCode && !benignDowngrade) {
                 severity = 'LOW';
                 indicator = pat.uiName || `${pat.name} (extension’s own UI)`;
@@ -3567,7 +3591,7 @@ async function sendPrompt(text) {
               continue;
             }
 
-            if (lit.startsWith('http') || looksLikeAlphabet(lit)) continue;
+            if (lit.startsWith('http') || looksLikeAlphabet(lit) || isSpkiPublicKey(lit)) continue;
             // snake_case message keys (3+ underscores) are i18n identifiers, not secrets
             if ((lit.match(/_/g) || []).length >= 3) continue;
             // Already reported by the secret patterns (API keys, tokens): don't list twice
@@ -3700,6 +3724,30 @@ async function sendPrompt(text) {
             : `${sdkEntries.length} third-party telemetry / feature-flag SDKs (${sdkEntries.map(e => e.name).join(', ')})`;
           capabilities.push({ id: rule.id, title: rule.title, severity: rule.severity, desc: rule.desc, scope, files, evidence, expected: false, purposeNote: null, crossFile: false, distantInFile: false, weak: false });
           // Domains are already scored per unique host under trackerScore above.
+          continue;
+        }
+        if (rule.id === 'gpu_fp') {
+          const gpuFiles = [...fileIndicators].filter(([, set]) => set.has('Device / GPU Fingerprinting')).map(([f]) => f);
+          if (!gpuFiles.length) continue;
+          const telemetryFiles = new Set([...telemetrySdksSeen.values()].flatMap(e => [...e.files]));
+          const inPage = gpuFiles.some(f => inPageContext(f));
+          const withNetOrTel = gpuFiles.some(f => NET_SINKS.some(n => fileIndicators.get(f).has(n)) || telemetryFiles.has(f));
+          const sev = (inPage || withNetOrTel) ? 'HIGH' : 'MEDIUM';
+          if (sev === 'HIGH') {
+            for (const cf of codeFindings) {
+              if (cf.indicator === 'Device / GPU Fingerprinting' && gpuFiles.includes(cf.file) && (inPageContext(cf.file) || NET_SINKS.some(n => fileIndicators.get(cf.file).has(n)) || telemetryFiles.has(cf.file))) {
+                cf.severity = 'HIGH';
+              }
+            }
+            if (!inPage && withNetOrTel) scoreOnce('capability:gpu_fp:net', 4);
+          }
+          const scope = inPage
+            ? (gpuFiles.length === 1 ? 'In page/content script' : `In ${gpuFiles.length} files (including page/content script)`)
+            : withNetOrTel
+              ? (gpuFiles.length === 1 ? 'In same bundle as network or telemetry calls' : `In ${gpuFiles.length} bundles alongside network or telemetry calls`)
+              : (gpuFiles.length === 1 ? 'In one file' : `In ${gpuFiles.length} files`);
+          const purposeNote = profile && profile.caps[rule.id] ? profile.caps[rule.id] : null;
+          capabilities.push({ id: rule.id, title: rule.title, severity: sev, desc: rule.desc, scope, files: gpuFiles, evidence: ['Device / GPU Fingerprinting'], expected: !!purposeNote, purposeNote, crossFile: false, distantInFile: false, weak: false });
           continue;
         }
         const satisfied = (set) => rule.all.every(group => group.some(n => set.has(n)));
@@ -4100,8 +4148,8 @@ async function sendPrompt(text) {
         claims: [/\b(?:no|zero|without|free\s+of|do(?:es)?\s+not\s+use|don['’]t\s+use|never\s+use|not\s+use)\s+(?:\S+\s+){0,2}?(?:tracking|trackers?|analytics|telemetry)\b/i,
           negClaim('collect|send|transmit|share|use|include|embed', 'telemetry|analytics|trackers?|tracking|crash\\s+reports?|diagnostics?'),
           negClaim('track|monitor|profile|fingerprint', 'you|users?|your\\s+activity')],
-        evidence: (r) => [...telemetryEvidence(r),
-          ...findingEvidence(r, ['navigator.sendBeacon', 'Session replay recorder', 'Fingerprinting API', 'Uninstall tracking URL'])] },
+        evidence: (r) => [...telemetryEvidence(r), ...capEvidence(r, ['gpu_fp']),
+          ...findingEvidence(r, ['navigator.sendBeacon', 'Session replay recorder', 'Device / GPU Fingerprinting', 'Fingerprinting API', 'Uninstall tracking URL'])] },
       { id: 'local', label: 'data staying on your device',
         claims: [/\b(?:never\s+leaves?|stays?\s+(?:on|in)\s+your\s+(?:device|browser|computer)|(?:stored|processed|kept)\s+(?:only\s+)?(?:locally|on\s+your\s+(?:device|computer))|works\s+(?:fully\s+|completely\s+)?offline|nothing\s+is\s+(?:ever\s+)?(?:sent|uploaded|transmitted)|no\s+data\s+(?:is\s+)?(?:ever\s+)?(?:sent|uploaded|transmitted|leaves))/i],
         evidence: (r) => [...networkEvidence(r), ...capEvidence(r, ['input', 'session', 'activity', 'harvest', 'screen', 'panel', 'telemetry'])] },
