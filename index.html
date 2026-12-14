@@ -3101,11 +3101,18 @@ async function sendPrompt(text) {
             'Files listed as web-accessible can be loaded by any site it allows. That also lets those sites detect that the extension is installed.', 6, 'war');
         }
 
-        // Attack Surface: externally_connectable
+        // Attack Surface: externally_connectable (deduplicated: open-to-all emits only CRITICAL)
         if (manifest.externally_connectable) {
-          const who = manifest.externally_connectable.matches || manifest.externally_connectable.ids || ['configured'];
-          flag('HIGH', 'Other websites or extensions can message it',
-            `These can send it messages directly: ${who.join(', ')}.`, 12, 'external');
+          const ecMatches = manifest.externally_connectable.matches || [];
+          const ecOpenAll = ecMatches.some(m => BROAD_MATCHES.has(m) || /^\*:\/\/\*\//.test(m));
+          if (ecOpenAll) {
+            flag('CRITICAL', 'Any website can message this extension',
+              `externally_connectable allows ${ecMatches.join(', ')}. Every page you visit can send it commands and read its replies.`, 15, 'external');
+          } else {
+            const who = ecMatches.length ? ecMatches : (manifest.externally_connectable.ids || ['configured']);
+            flag('HIGH', 'Other websites or extensions can message it',
+              `These can send it messages directly: ${who.join(', ')}.`, 12, 'external');
+          }
         }
 
         // Attack Surface: Weak CSP
@@ -3144,13 +3151,6 @@ async function sendPrompt(text) {
             flag('MEDIUM', 'Uses retired Manifest V2',
               'Chrome no longer runs Manifest V2 extensions. MV2 allows things MV3 removed, such as blocking requests with webRequest and loading code from servers.', 5, 'mv2');
           }
-        }
-
-        // externally_connectable open to every site
-        const ecMatches = (manifest.externally_connectable && manifest.externally_connectable.matches) || [];
-        if (ecMatches.some(m => BROAD_MATCHES.has(m) || /^\*:\/\/\*\//.test(m))) {
-          flag('CRITICAL', 'Any website can message this extension',
-            `externally_connectable allows ${ecMatches.join(', ')}. Every page you visit can send it commands and read its replies.`, 15);
         }
 
         // Content script exposure
@@ -3435,7 +3435,43 @@ async function sendPrompt(text) {
       };
       const platformsSeen = new Map(); // platform -> first file
 
-      const cleanUrl = (raw) => raw.replace(/\\[nrtu].*$/, '').replace(/[.,;:]+$/, '');
+      const stripUnbalancedTemplate = (s) => {
+        let depth = 0, unclosedStart = -1;
+        for (let i = 0; i < s.length; i++) {
+          if (s[i] === '$' && s[i + 1] === '{') {
+            if (depth === 0) unclosedStart = i;
+            depth++;
+            i++;
+          } else if (depth > 0) {
+            if (s[i] === '{') depth++;
+            else if (s[i] === '}') {
+              depth--;
+              if (depth === 0) unclosedStart = -1;
+            }
+          }
+        }
+        return (depth > 0 && unclosedStart >= 0) ? s.slice(0, unclosedStart) : s;
+      };
+      const cleanUrl = (raw) => stripUnbalancedTemplate(raw).replace(/\\[nrtu].*$/, '').replace(/[.,;:]+$/, '');
+      const extractMatchedUrl = (line, absIdx, rawMatch) => {
+        // If a template-literal URL got cut mid-${...} (e.g. `?shark_bite=${Date.now(`),
+        // capture a short balanced ${...} with no whitespace (like `${Date.now()}`), or
+        // let cleanUrl strip incomplete trailing `${...` fragments cleanly.
+        if (rawMatch.includes('${') && stripUnbalancedTemplate(rawMatch) !== rawMatch) {
+          const tail = line.slice(absIdx + rawMatch.length, Math.min(line.length, absIdx + rawMatch.length + 120));
+          const closeIdx = tail.indexOf('}');
+          if (closeIdx >= 0) {
+            const candidate = rawMatch + tail.slice(0, closeIdx + 1);
+            const rest = tail.slice(closeIdx + 1);
+            const afterM = rest.match(/^[^\s"'`<>)$]{0,200}/);
+            const full = candidate + (afterM ? afterM[0] : '');
+            if (!/\s/.test(full) && !/[`"'<>]/.test(full) && stripUnbalancedTemplate(full) === full) {
+              return cleanUrl(full);
+            }
+          }
+        }
+        return cleanUrl(rawMatch);
+      };
 
       // Where each file runs. Page-context code (content scripts, web-accessible or
       // executeScript-injected files) sees what you type; the extension's own popup does not.
@@ -3547,9 +3583,59 @@ async function sendPrompt(text) {
       // Wildcard web-accessible entries ("js/*") go last: a file an extension page loads
       // is that page's script, even if the folder is also exposed to sites
       if (warGlobs.length) Object.keys(scanFiles).forEach(f => { if (warGlobs.some(g => g.test(rel(f)))) setRole(rel(f), 'web-accessible'); });
+
+      // Recognize bundled content-blocker / filter-list assets (uBlock / EasyList / AdGuard /
+      // DNR scriptlets & shims) across ad blockers, privacy tools, and MV3 VPN+adblock extensions.
+      const CONTENT_BLOCKER_PATH_RE = /(?:^|\/)(?:rulesets|filter[-_]?lists?|adblock[-_]?filters?|filters)\//i;
+      const CONTENT_BLOCKER_FILE_RE = /(?:^|\/)(?:(?:js\/)?(?:resources\/scriptlets|offscreen\/compile[-_]?filters|compiled[-_]?filters|ubo[-_]?scriptlets?)\.[cm]?js|(?:ublock|easylist|easyprivacy|adguard|peterlowe|fanboy|annoyances|cookie[-_]?notices?|regional[-_]?filters?|(?:irn|jpn|rus|deu|fra|pol|kor|chn|cze|spa|fin|nld|swe|tur|ara|bgr|est|grc|hun|ind|isl|isr|ita|ltv|mkd|nor|rou|svn|tha|vie)-\d+)[._-]?[^/]*\.(?:json|[cm]?js|txt))$/i;
+      const CONTENT_BLOCKER_WAR_SHIM_RE = /(?:^|\/)web_accessible_resources\/[^/]*\.[cm]?js$/i;
+      const UBO_SCRIPTLET_SIG_RE = /\b(?:uboLog|safeSelf)\s*\(|\b(?:function|const|let|var)\s+safeSelf\b|\bself\.uboLog\b|\/\/\s*@scriptlet\b|\bAdGuard\s+Scriptlets\b|\buBO\s+Lite\b/;
+      const hasBundledDnrFilterRulesets = Object.keys(opts.dnrRuleFiles || {}).some(f => CONTENT_BLOCKER_PATH_RE.test(rel(f)) || CONTENT_BLOCKER_FILE_RE.test(rel(f)));
+      const contentBlockerFiles = new Set();
+      const filterCompilerFiles = new Set();
+      for (const [fName, src] of Object.entries(scanFiles)) {
+        const p = rel(fName).replace(/\\/g, '/');
+        if (/(?:^|\/)(?:js\/)?(?:offscreen\/compile[-_]?filters|compiled[-_]?filters)\.[cm]?js$/i.test(p)) {
+          contentBlockerFiles.add(fName);
+          filterCompilerFiles.add(fName);
+          continue;
+        }
+        if (CONTENT_BLOCKER_PATH_RE.test(p) || CONTENT_BLOCKER_FILE_RE.test(p)) {
+          contentBlockerFiles.add(fName);
+          continue;
+        }
+        if (UBO_SCRIPTLET_SIG_RE.test(src.slice(0, 65536))) {
+          contentBlockerFiles.add(fName);
+          continue;
+        }
+        if (CONTENT_BLOCKER_WAR_SHIM_RE.test(p) && (
+          purposeId === 'adblock' || purposeId === 'privacy' || purposeId === 'security' || purposeId === 'vpn' || hasBundledDnrFilterRulesets
+          || /\b(?:noop|surrogate|webcompat|uboLog|safeSelf|googletag|doubleclick|amazon_ads|imasdk)\b/i.test(src.slice(0, 16384))
+        )) {
+          contentBlockerFiles.add(fName);
+        }
+      }
+      const isAdblockRulesetFile = (fileName) => {
+        if (contentBlockerFiles.has(fileName)) return true;
+        const p = rel(fileName).replace(/\\/g, '/');
+        return CONTENT_BLOCKER_PATH_RE.test(p) || CONTENT_BLOCKER_FILE_RE.test(p);
+      };
+      const isBundledFilterDnrFile = (fileName) => {
+        const p = rel(fileName).replace(/\\/g, '/');
+        return CONTENT_BLOCKER_PATH_RE.test(p) || CONTENT_BLOCKER_FILE_RE.test(p);
+      };
+
       const WORKER_NAME = /(?:^|[./_-])worker(?:\.min)?\.[cm]?js$/i;
-      const roleOf = (file) => roles.get(rel(file)) || (WORKER_NAME.test(rel(file)) ? 'worker' : null);
-      const haveRoles = roles.size > 0;
+      const roleOf = (file) => {
+        if (filterCompilerFiles.has(file)) return 'filter-list compiler / scriptlet';
+        if (contentBlockerFiles.has(file)) {
+          const p = rel(file).replace(/\\/g, '/');
+          if (CONTENT_BLOCKER_WAR_SHIM_RE.test(p)) return 'DNR web-accessible shim';
+          return 'DNR content scriptlet';
+        }
+        return roles.get(rel(file)) || (WORKER_NAME.test(rel(file)) ? 'worker' : null);
+      };
+      const haveRoles = roles.size > 0 || contentBlockerFiles.size > 0;
       const PAGE_ROLES = new Set(['content script', 'web-accessible', 'injected into pages']);
       // As a file name (popup.js) or a folder (assets/popup/app.js, for lazily loaded chunks)
       const UI_NAME = /(^|\/)(popup|options?|settings|browser[-_]?action|sidepanel|side[-_]panel|newtab|devtools|offscreen|background|service[-_]?worker)(\/|[^/]*\.[cm]?js$)/i;
@@ -3560,14 +3646,6 @@ async function sendPrompt(text) {
         const r = roleOf(file);
         if (r) return PAGE_ROLES.has(r);
         return !UI_NAME.test(rel(file));
-      };
-
-      // Static filter-list / ruleset directories in ad blockers (e.g. uBO Lite rulesets/scripting/*)
-      // carry blocked domains and consent-rejection payloads rather than outbound extension telemetry.
-      const isAdblockRulesetFile = (fileName) => {
-        if (purposeId !== 'adblock') return false;
-        const p = rel(fileName).replace(/\\/g, '/').toLowerCase();
-        return /(?:^|\/)(?:rulesets|filters|web_accessible_resources)\//.test(p);
       };
 
       // Standard Base64-encoded ASN.1 SubjectPublicKeyInfo (SPKI) public key prefixes
@@ -3768,13 +3846,16 @@ async function sendPrompt(text) {
         'x-content-type-options', 'permissions-policy'
       ]);
       const AUTH_COOKIE_HEADERS = new Set(['cookie', 'set-cookie', 'authorization', 'proxy-authorization']);
+      const allowsFilterBlocking = purposeId === 'vpn' || purposeId === 'adblock' || purposeId === 'privacy' || purposeId === 'security' || contentBlockerFiles.size > 0 || hasBundledDnrFilterRulesets;
       for (const [ruleFile, rawJson] of Object.entries(opts.dnrRuleFiles || {})) {
         let rules;
         try { rules = JSON.parse(stripBom(rawJson)); } catch (_) { continue; }
         if (!Array.isArray(rules)) continue;
+        const bundledFilterDnr = isBundledFilterDnrFile(ruleFile);
         const strippedSec = new Set();
         const corsWildcards = new Set();
         const authTampers = new Set();
+        const filterCookieStrips = new Set();
         const spoofedOriginRef = new Set();
         const extRedirects = new Set();
         for (const r of rules) {
@@ -3790,12 +3871,24 @@ async function sendPrompt(text) {
                 (name === 'access-control-allow-origin' && val === '*') ||
                 (name === 'access-control-allow-credentials' && val.toLowerCase() === 'true')
               )) corsWildcards.add(`${name}: ${val}`);
-              if (AUTH_COOKIE_HEADERS.has(name)) authTampers.add(`${op} response ${name}`);
+              if (AUTH_COOKIE_HEADERS.has(name)) {
+                if (bundledFilterDnr && allowsFilterBlocking && op === 'remove' && (name === 'set-cookie' || name === 'cookie')) {
+                  filterCookieStrips.add(`${op} response ${name}`);
+                } else {
+                  authTampers.add(`${op} response ${name}`);
+                }
+              }
             }
             for (const h of (act.requestHeaders || [])) {
               const name = String(h && h.header || '').toLowerCase();
               const op = String(h && h.operation || '').toLowerCase();
-              if (AUTH_COOKIE_HEADERS.has(name)) authTampers.add(`${op} request ${name}`);
+              if (AUTH_COOKIE_HEADERS.has(name)) {
+                if (bundledFilterDnr && allowsFilterBlocking && op === 'remove' && (name === 'cookie' || name === 'set-cookie')) {
+                  filterCookieStrips.add(`${op} request ${name}`);
+                } else {
+                  authTampers.add(`${op} request ${name}`);
+                }
+              }
               if ((op === 'set' || op === 'append') && (name === 'origin' || name === 'referer')) {
                 spoofedOriginRef.add(`${op} request ${name}`);
               }
@@ -3813,20 +3906,24 @@ async function sendPrompt(text) {
             }
           }
         }
-        const pushDnrFinding = (severity, indicator, detail, evList) => {
-          dnrTamperIssues.push({ file: ruleFile, severity, kind: indicator, detail, evidence: evList });
-          noteIndicator(ruleFile, 'Static DNR rule tampering', null);
-          exfilCount++;
-          scoreOnce('dnr:' + indicator, severity === 'HIGH' ? 12 : 6);
+        const pushDnrFinding = (severity, indicator, detail, evList, extra = {}) => {
+          const isFilterExp = !!extra.filterExpected;
+          dnrTamperIssues.push({ file: ruleFile, severity, kind: indicator, detail, evidence: evList, filterExpected: isFilterExp });
+          if (!isFilterExp) {
+            noteIndicator(ruleFile, 'Static DNR rule tampering', null);
+            exfilCount++;
+            scoreOnce('dnr:' + indicator, severity === 'HIGH' ? 12 : 6);
+          }
           codeFindings.push({
             severity,
-            category: 'Network Tampering',
+            category: isFilterExp ? 'Content-Blocker Ruleset' : 'Network Tampering',
             indicator,
             file: ruleFile,
-            role: 'static DNR ruleset',
+            role: bundledFilterDnr ? 'bundled DNR filter ruleset' : 'static DNR ruleset',
             line: '—',
             column: null,
-            snippet: detail
+            snippet: detail,
+            ...(isFilterExp ? { expected: true, filterExpected: true, contextNote: 'Expected for ad/tracker blocking: bundled filter-list DNR ruleset strips tracking cookies.' } : {})
           });
         };
         if (strippedSec.size) {
@@ -3840,6 +3937,10 @@ async function sendPrompt(text) {
         if (authTampers.size) {
           const list = [...authTampers];
           pushDnrFinding('HIGH', 'Modifies authentication or cookie headers via static DNR rules', `Modifies header(s): ${list.join(', ')}`, list);
+        }
+        if (filterCookieStrips.size) {
+          const list = [...filterCookieStrips];
+          pushDnrFinding('LOW', 'Strips tracking cookies via bundled filter-list DNR rules (expected for ad/tracker blocking)', `Removes header(s): ${list.join(', ')}`, list, { filterExpected: true });
         }
         if (spoofedOriginRef.size && purposeId !== 'privacy') {
           const list = [...spoofedOriginRef];
@@ -3900,7 +4001,7 @@ async function sendPrompt(text) {
                 : afterLineComment(line.slice(Math.max(0, absIdx - 500), absIdx));
               const inComment = commentLine || (line.length < 4000 ? ranges.some(([a, b]) => absIdx >= a && absIdx < b) : inMinifiedBlockComment(line, absIdx)) || lineCommentHit;
               const loc = { line: idx + 1, offset: starts[idx] + absIdx, endOffset: starts[idx] + absIdx + m[0].length };
-              recordEndpoint(cleanUrl(m[0]), fileName, inComment ? { comment: true, loc } : { loc });
+              recordEndpoint(extractMatchedUrl(line, absIdx, m[0]), fileName, inComment ? { comment: true, loc } : { loc });
             }
           });
         });
@@ -3919,6 +4020,8 @@ async function sendPrompt(text) {
 
       // Pass 2: sink, secret, obfuscation and gated-pattern scan (chunked for huge lines
       // so 100% of every large bundle is scanned with exact line & column coordinates)
+      let ownDomainCookieCalls = 0;
+      let crossSiteCookieCalls = 0;
       for (const [fileName, content] of fileEntries) {
         const lines = lineCache.get(fileName);
         const starts = fileLineStarts.get(fileName);
@@ -3969,16 +4072,33 @@ async function sendPrompt(text) {
                 // pointing strictly at the extension's own first-party domain is routine auth
                 // state, not cross-site cookie exfiltration.
                 let benignDowngrade = false;
+                let presetExpected = false;
                 if (pat.name === 'cookies.get' || pat.name === 'cookies.getAll') {
                   const afterParen = sliceFrom(lines, idx, absIdx + m[0].length, 600);
                   const target = extractCookieTarget(afterParen, pat.name === 'cookies.getAll');
                   if (target.kind === 'literal' && firstPartyDomains.has(registrableDomain(target.host))) {
+                    ownDomainCookieCalls++;
                     severity = 'LOW';
                     indicator = 'Reads own-domain auth cookie';
                     weight = 1;
                     feedsCapabilities = false;
                     benignDowngrade = true;
+                  } else {
+                    crossSiteCookieCalls++;
                   }
+                }
+                // Contextualize fetch/XHR proxy & MAIN-world scriptlets that live exclusively inside
+                // bundled content-blocker/filter-list assets (e.g. uBlock/AdGuard scriptlets).
+                if ((pat.name === 'Hooks page network APIs (fetch/XHR)' || pat.name === 'MAIN-world page injection') && adblockRuleset && allowsFilterBlocking) {
+                  severity = 'LOW';
+                  indicator = pat.name === 'Hooks page network APIs (fetch/XHR)'
+                    ? 'Filter-list scriptlet fetch/XHR proxy (expected for ad/tracker blocking)'
+                    : 'Filter-list scriptlet MAIN-world hook (expected for ad/tracker blocking)';
+                  weight = 0;
+                  feedsCapabilities = false;
+                  benignDowngrade = true;
+                  presetExpected = true;
+                  contextNote = 'Expected for ad/tracker blocking: bundled filter-list scriptlet rather than custom exfiltration hook.';
                 }
                 // Distinguish Chrome tab-audio capture (`chromeMediaSource: "tab"`) from
                 // webcam or microphone capture in getUserMedia() calls.
@@ -4055,6 +4175,7 @@ async function sendPrompt(text) {
                   index: absIdx,
                   length: m[0].length,
                   snippet: evidenceAround(line, absIdx, m[0].length),
+                  ...(presetExpected ? { expected: true } : {}),
                   ...(contextNote ? { contextNote } : {}),
                   ...(pat.name === 'Hex/Unicode Escape Sequence' ? { match: m[0] } : {})
                 };
@@ -4293,6 +4414,43 @@ async function sendPrompt(text) {
             if (canList(fileName, pat.name)) codeFindings.push(f);
           }
         }
+        // Also check cookies.set / cookies.remove / cookies.getAllCookieStores calls when scoping
+        // the manifest `cookies` permission so only strictly own-domain extensions qualify.
+        if (/\b(?:chrome|browser)\.cookies\.(?:set|remove)\s*\(/.test(content)) {
+          for (const cm of content.matchAll(/\b(?:chrome|browser)\.cookies\.(?:set|remove)\s*\(/g)) {
+            const afterCall = content.slice(cm.index + cm[0].length, Math.min(content.length, cm.index + cm[0].length + 600));
+            const target = extractCookieTarget(afterCall, false);
+            if (target.kind === 'literal' && firstPartyDomains.has(registrableDomain(target.host))) {
+              ownDomainCookieCalls++;
+            } else {
+              crossSiteCookieCalls++;
+            }
+          }
+        }
+      }
+
+      // If `cookies` permission is declared and EVERY chrome.cookies.* call in the extension
+      // is strictly scoped to the extension's own first-party vendor domain(s), qualify the
+      // permission finding and adjust its score rather than flagging it as unexplained CRITICAL.
+      if (declaredPerms.has('cookies') && ownDomainCookieCalls > 0 && crossSiteCookieCalls === 0) {
+        const cookiePerm = permFindings.find(p => p.permission === 'cookies');
+        if (cookiePerm) {
+          const domainsLabel = [...firstPartyDomains].slice(0, 3).join(', ');
+          cookiePerm.severity = 'MEDIUM';
+          cookiePerm.ownDomainScoped = true;
+          cookiePerm.expected = true;
+          cookiePerm.desc = `Declares cookies permission, but all static chrome.cookies.* calls in this code are scoped strictly to the extension’s own domain(s) (${domainsLabel}).`;
+          // Re-adjust previously added full `cookies` permission score to expected-tier weight
+          const spIdx = scoreParts.findIndex(p => p[1] === 'cookies' && (p[0] === 'permission' || p[0] === 'permission (expected)'));
+          if (spIdx >= 0) {
+            const oldPts = scoreParts[spIdx][2];
+            const newPts = Math.round(PERMISSION_RULES.cookies.weight * EXPECTED_WEIGHT);
+            if (oldPts > newPts) {
+              score -= (oldPts - newPts);
+              scoreParts[spIdx] = ['permission (expected)', 'cookies (own-domain scoped)', newPts];
+            }
+          }
+        }
       }
 
       // The same bundled code (such as an error-reporting DSN, client key, or shared
@@ -4489,12 +4647,20 @@ async function sendPrompt(text) {
         }
         if (rule.id === 'dnr_tamper') {
           if (!dnrTamperIssues.length) continue;
-          const files = [...new Set(dnrTamperIssues.map(i => i.file))];
-          const sev = dnrTamperIssues.some(i => i.severity === 'HIGH') ? 'HIGH' : 'MEDIUM';
-          const evidence = dnrTamperIssues.map(i => `${i.kind}: ${i.evidence.slice(0, 3).join(', ')}`);
-          const scope = files.length === 1 ? `In static ruleset ${files[0]}` : `Across ${files.length} static rulesets`;
-          capabilities.push({ id: rule.id, title: rule.title, severity: sev, desc: rule.desc, scope, files, evidence, expected: false, purposeNote: null, crossFile: false, distantInFile: false, weak: false });
-          scoreOnce('capability:dnr_tamper', CAP_WEIGHT[sev], 'combination');
+          const nonExpectedIssues = dnrTamperIssues.filter(i => !i.filterExpected);
+          const activeIssues = nonExpectedIssues.length ? nonExpectedIssues : dnrTamperIssues;
+          const allFilterExpected = !nonExpectedIssues.length;
+          const files = [...new Set(activeIssues.map(i => i.file))];
+          const sev = allFilterExpected ? 'LOW' : (activeIssues.some(i => i.severity === 'HIGH') ? 'HIGH' : 'MEDIUM');
+          const evidence = activeIssues.map(i => `${i.kind}: ${i.evidence.slice(0, 3).join(', ')}`);
+          const scope = allFilterExpected
+            ? `Expected for ad/tracker blocking: bundled filter-list ruleset (${files.slice(0, 3).join(', ')})`
+            : (files.length === 1 ? `In static ruleset ${files[0]}` : `Across ${files.length} static rulesets`);
+          const purposeNote = allFilterExpected
+            ? { uses: 'Bundled ad/tracker-blocking DNR rulesets remove tracking cookies on third-party tracker requests.', check: 'Confirm only standard filter lists modify headers and no custom rules strip CSP or auth headers.' }
+            : null;
+          capabilities.push({ id: rule.id, title: rule.title, severity: sev, desc: rule.desc, scope, files, evidence, expected: allFilterExpected, purposeNote, crossFile: false, distantInFile: false, weak: false });
+          if (!allFilterExpected) scoreOnce('capability:dnr_tamper', CAP_WEIGHT[sev], 'combination');
           continue;
         }
         if (rule.id === 'main_hook') {
@@ -4661,10 +4827,16 @@ async function sendPrompt(text) {
       }
 
       // Most serious first, so a credential deep in a bundle isn't buried under fetch() calls
-      codeFindings.forEach(f => { f.expected = isExpectedIndicator(f.indicator); });
+      codeFindings.forEach(f => { if (!f.expected) f.expected = isExpectedIndicator(f.indicator); });
       codeFindings.sort((x, y) => ((sevRank[x.severity] ?? 4) - (sevRank[y.severity] ?? 4)) || (x.expected - y.expected));
 
-      const finalScore = Math.min(100, Math.round(score));
+      // Calibrated risk score curve: linear 0..55, then smooth diminishing-returns compression
+      // toward 100 so clean/minimal VPNs, telemetry-heavy VPNs, and invasive/malicious extensions
+      // differentiate cleanly instead of saturating together at 100/100.
+      const rawScore = Math.max(0, Math.round(score));
+      const finalScore = rawScore <= 55
+        ? rawScore
+        : Math.min(100, Math.round(55 + 45 * (1 - Math.exp(-(rawScore - 55) / 65))));
       const riskLevel = finalScore >= 75 ? 'CRITICAL' : finalScore >= 50 ? 'HIGH' : finalScore >= 25 ? 'MEDIUM' : 'LOW';
 
       // Extension name, resolving __MSG_key__ from _locales when the package includes them
@@ -4681,6 +4853,7 @@ async function sendPrompt(text) {
         version: manifest?.version || 'N/A',
         manifestVersion: manifest?.manifest_version || 'N/A',
         riskScore: finalScore,
+        rawScore,
         riskLevel,
         purpose: profile
           ? { id: purposeId, label: profile.label, article: profile.article, short: profile.short, source: purposeSource, why: profile.why }
@@ -4837,10 +5010,10 @@ async function sendPrompt(text) {
       const flHtml = flRefs.length ? `
           <li>
             <details>
-              <summary class="caption" style="cursor: pointer; min-height: 44px; display: list-item; padding-block: var(--s-2)">${plural(flRefs.length, 'filter list / blocklist entry', 'filter list / blocklist entries')} in static ad-blocker rulesets (not outbound endpoints, not scored)</summary>
+              <summary class="caption" style="cursor: pointer; min-height: 44px; display: list-item; padding-block: var(--s-2)">${plural(flRefs.length, 'blocklist target', 'blocklist targets')} in bundled filter lists / scriptlets (not outbound endpoints, not scored)</summary>
               <ul class="findings" style="margin-top: var(--s-3); gap: var(--s-2)">
-                ${flRefs.slice(0, 100).map(r => `<li><div class="where">${escapeHtml(r.url)}</div><div class="caption">Static ruleset entry in ${escapeHtml(r.file)}</div></li>`).join('')}
-                ${flRefs.length > 100 ? `<li class="caption">…and ${flRefs.length - 100} more filter list entries not shown.</li>` : ''}
+                ${flRefs.slice(0, 100).map(r => `<li><div class="where"><span class="tag">blocklist target</span> ${escapeHtml(r.url)}</div><div class="caption">Bundled filter-list / scriptlet entry in ${escapeHtml(r.file)}</div></li>`).join('')}
+                ${flRefs.length > 100 ? `<li class="caption">…and ${flRefs.length - 100} more blocklist targets not shown.</li>` : ''}
               </ul>
             </details>
           </li>` : '';
@@ -5428,9 +5601,9 @@ async function sendPrompt(text) {
           ] : []),
           ...((r.filterListEntries || []).length ? [
             ``,
-            `## Filter List / Blocklist Entries (${r.filterListEntries.length})`,
-            `Domains found inside static ad-blocker rulesets and filter lists (blocked targets, not outbound endpoints). Not scored.`,
-            ...r.filterListEntries.slice(0, 50).map(e => `- ${mdCode(e.url)} (${e.file})`),
+            `## Filter List / Blocklist Targets (${r.filterListEntries.length})`,
+            `Domains and IPs inside bundled ad/tracker-blocking rulesets and scriptlets (blocked targets, not outbound endpoints). Not scored.`,
+            ...r.filterListEntries.slice(0, 50).map(e => `- **[BLOCKLIST TARGET]** ${mdCode(e.url)} (${e.file})`),
             ...(r.filterListEntries.length > 50 ? [`- …and ${r.filterListEntries.length - 50} more entries`] : [])
           ] : [])
         ].join('\n');
