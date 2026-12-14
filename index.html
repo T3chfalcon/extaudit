@@ -1022,6 +1022,8 @@
         provider = 'DNS-over-HTTPS (Google)'; alwaysDeadDrop = true; dohTxt = /[?&]type=(?:txt|16)(?:&|$)/i.test(q);
       } else if ((h === 'cloudflare-dns.com' || h === 'mozilla.cloudflare-dns.com') && /^\/dns-query(?:\/|$)/i.test(p)) {
         provider = 'DNS-over-HTTPS (Cloudflare)'; alwaysDeadDrop = true; dohTxt = /[?&]type=(?:txt|16)(?:&|$)/i.test(q);
+      } else if (h === 'dns.alidns.com' && /^\/(?:resolve|dns-query)(?:\/|$)/i.test(p)) {
+        provider = 'DNS-over-HTTPS (Alibaba)'; alwaysDeadDrop = true; dohTxt = /[?&]type=(?:txt|16)(?:&|$)/i.test(q);
       } else if ((h === 'doh.opendns.com' || h === 'dns.quad9.net' || h === 'doh.cleanbrowsing.org' || h === 'dns.adguard.com' || h === 'dns.nextdns.io') && /^\/dns-query(?:\/|$)/i.test(p)) {
         provider = 'DNS-over-HTTPS'; alwaysDeadDrop = true; dohTxt = /[?&]type=(?:txt|16)(?:&|$)/i.test(q);
       }
@@ -3239,7 +3241,7 @@ async function sendPrompt(text) {
           severity: 'MEDIUM', cat: 'Remote Code / Injection', weight: 8 },
         // Monkey-patching window.fetch or XMLHttpRequest.prototype inside page context to intercept page API traffic
         { name: 'Hooks page network APIs (fetch/XHR)', pageOnly: true,
-          regex: /(?:window|self|globalThis)\.fetch\s*=(?!=)|XMLHttpRequest\.prototype\.(?:open|send)\s*=(?!=)/,
+          regex: /(?:window|self|globalThis)\.fetch\s*=(?!=)|XMLHttpRequest\.prototype\.(?:open|send)\s*=(?!=)|Object\.defineProperty\s*\(\s*(?:window|self|globalThis)\s*,\s*['"]fetch['"]|Object\.defineProperty\s*\(\s*XMLHttpRequest\.prototype\s*,\s*['"](?:open|send)['"]/,
           ignoreBefore: /!\s*(?:window|self|globalThis)\.fetch\s*\)\s*$/,
           ignoreNear: /whatwg-fetch|isomorphic-fetch|unfetch|polyfill/i,
           severity: 'HIGH', cat: 'Surveillance', weight: 14 },
@@ -4363,6 +4365,32 @@ async function sendPrompt(text) {
           capabilities.push({ id: rule.id, title: rule.title, severity: sev, desc: rule.desc, scope, files: walletFiles, evidence: ev, expected: !!purposeNote, purposeNote, crossFile: false, distantInFile: false, weak: false });
           const w = CAP_WEIGHT[sev];
           scoreOnce('capability:wallet_drain', purposeNote ? Math.round(w * EXPECTED_WEIGHT) : w, purposeNote ? 'combination (expected)' : 'combination');
+          continue;
+        }
+        // Pairing research-panel/clickstream IDs (panelistId, panalyticsId, etc.) with
+        // page/MAIN-world fetch/XHR interception is a clear commercial clickstream-harvesting
+        // signature; escalate directly instead of capping as WEAK / distant-in-bundle.
+        if (rule.id === 'panel' && allIndicators.has('Panel / clickstream metadata') && allIndicators.has('Hooks page network APIs (fetch/XHR)')) {
+          const hasMainWorld = allIndicators.has('MAIN-world page injection');
+          const sev = hasMainWorld ? 'CRITICAL' : 'HIGH';
+          const panelFiles = [...fileIndicators].filter(([, set]) => set.has('Panel / clickstream metadata')).map(([f]) => f);
+          const hookFiles = [...fileIndicators].filter(([, set]) => set.has('Hooks page network APIs (fetch/XHR)') || set.has('MAIN-world page injection')).map(([f]) => f);
+          const files = [...new Set([...panelFiles, ...hookFiles])];
+          const evidence = [
+            'Panel / clickstream metadata',
+            ...(hasMainWorld ? ['MAIN-world page injection'] : []),
+            'Hooks page network APIs (fetch/XHR)',
+            ...NET_SINKS.filter(n => allIndicators.has(n))
+          ];
+          const scope = hasMainWorld
+            ? 'Paired with MAIN-world fetch/XHR interception (commercial clickstream harvesting)'
+            : 'Paired with page fetch/XHR interception (commercial clickstream harvesting)';
+          const purposeNote = profile && profile.caps[rule.id] ? profile.caps[rule.id] : null;
+          capabilities.push({ id: rule.id, title: rule.title, severity: sev, desc: rule.desc, scope, files, evidence, expected: !!purposeNote, purposeNote, crossFile: false, distantInFile: false, weak: false });
+          const w = CAP_WEIGHT[sev];
+          const capPts = purposeNote ? Math.round(w * EXPECTED_WEIGHT) : w;
+          const capGroup = purposeNote ? 'combination (expected)' : 'combination';
+          scoreOnce('capability:' + rule.id, capPts, capGroup);
           continue;
         }
         const satisfied = (set) => rule.all.every(group => group.some(n => set.has(n)));
