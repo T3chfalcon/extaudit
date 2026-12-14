@@ -834,18 +834,35 @@
         || /^(127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\])$/.test(host);
     }
 
+    // Public routable IPv4 literal (excludes loopback, RFC1918 LAN, link-local, CGNAT, multicast)
+    function isPublicIpv4(host) {
+      const m = String(host || '').match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+      if (!m) return false;
+      const [a, b, c, d] = m.slice(1).map(Number);
+      if ([a, b, c, d].some(n => n > 255)) return false;
+      if (a === 0 || a === 10 || a === 127) return false;
+      if (a === 169 && b === 254) return false;
+      if (a === 172 && b >= 16 && b <= 31) return false;
+      if (a === 192 && b === 168) return false;
+      if (a === 100 && b >= 64 && b <= 127) return false;
+      if (a >= 224) return false;
+      return true;
+    }
+
     // Forum and issue-tracker threads cited in code (reddit.com/r/x/comments/...)
     function isDiscussionLink(u) {
       return /(^|\.)reddit\.com$/.test(u.hostname) && /^\/r\/[^/]+\/comments\//.test(u.pathname);
     }
 
-    // Path-scoped framework docs & error decoders (formatjs.io/docs/*, redux*.js.org/Errors*, momentjs.com/guides/*)
+    // Path-scoped framework docs & error decoders (formatjs.io/docs/*, redux*.js.org/Errors*, momentjs.com/guides/*, mui.com/production-error/*, framer.com/docs/*)
     function isFrameworkDocLink(u) {
       const h = u.hostname.toLowerCase();
       const p = u.pathname;
       if (/(^|\.)formatjs\.io$/.test(h) && /^\/docs(\/|$)/i.test(p)) return true;
-      if (/(^|\.)redux(?:-toolkit)?\.js\.org$/.test(h) && /^\/(?:errors|api-reference)(\/|$)/i.test(p)) return true;
+      if (/(^|\.)(?:react-)?redux(?:-toolkit)?\.js\.org$/.test(h) && /^\/(?:errors|api-reference)(\/|$)/i.test(p)) return true;
       if (/(^|\.)momentjs\.com$/.test(h) && /^\/(?:guides|timezone\/docs)(\/|$)/i.test(p)) return true;
+      if (/(^|\.)mui\.com$/.test(h) && /^\/production-error(\/|$)/i.test(p)) return true;
+      if (/(^|\.)framer\.com$/.test(h) && /^\/docs(\/|$)/i.test(p)) return true;
       return false;
     }
 
@@ -952,7 +969,74 @@
       return false;
     }
 
-    function isLibraryReference(hostname) {
+    // Raw content endpoints on Git hosting services carry live data/config payloads
+    // rather than human-readable repository pages and must remain in Extracted Endpoints.
+    function isRawGitContentUrl(u) {
+      if (!u) return false;
+      const h = u.hostname.toLowerCase();
+      const p = u.pathname || '';
+      if (h === 'raw.githubusercontent.com' || h === 'gist.githubusercontent.com') return true;
+      if ((h === 'github.com' || h === 'www.github.com') && /^\/[^/]+\/[^/]+\/raw\//i.test(p)) return true;
+      if (h === 'gist.github.com' && /^\/[^/]+\/[0-9a-f]+\/raw(?:\/|$)/i.test(p)) return true;
+      if ((h === 'bitbucket.org' || h === 'www.bitbucket.org') && /^\/.+\/raw\//i.test(p)) return true;
+      if ((h === 'gitlab.com' || h === 'www.gitlab.com') && /^\/.+\/-\/raw\//i.test(p)) return true;
+      return false;
+    }
+
+    // Remote dead-drop / dynamic config resolvers: raw Git content endpoints, public
+    // cloud object storage buckets, raw paste services, and DNS-over-HTTPS (DoH) endpoints
+    // used to rotate C2/proxy/rule infrastructure outside store review.
+    const DEAD_DROP_CONFIG_EXT_RE = /\.(?:jsonc?|json5|ya?ml|toml|ini|conf|cfg|pac)$/i;
+    const DEAD_DROP_ASSET_EXT_RE = /\.(?:png|jpe?g|gif|svg|ico|webp|avif|bmp|woff2?|ttf|eot|otf|css|scss|less|html?|md|markdown|rst|pdf|zip|gz|tar|wasm|mp[34]|wav|ogg|webm|mov|avi)$/i;
+    const DEAD_DROP_CONFIG_PATH_RE = /(?:^|\/)(?:config(?:uration)?|settings|servers?|proxies|proxy|nodes?|endpoints?|mirrors?|routes?|bootstrap|resolver|hosts?|domains?|c2|cfg|manifest)(?:[._/-]|$)/i;
+
+    function deadDropConfigOf(u) {
+      if (!u) return null;
+      const h = u.hostname.toLowerCase();
+      const p = u.pathname || '';
+      const q = u.search || '';
+      let provider = null;
+      let alwaysDeadDrop = false;
+      let dohTxt = false;
+      if (h === 'raw.githubusercontent.com') provider = 'GitHub Raw';
+      else if (h === 'gist.githubusercontent.com') provider = 'GitHub Gist Raw';
+      else if ((h === 'github.com' || h === 'www.github.com') && /^\/[^/]+\/[^/]+\/raw\//i.test(p)) provider = 'GitHub Raw';
+      else if (h === 'gist.github.com' && /^\/[^/]+\/[0-9a-f]+\/raw(?:\/|$)/i.test(p)) provider = 'GitHub Gist Raw';
+      else if ((h === 'bitbucket.org' || h === 'www.bitbucket.org') && /^\/.+\/raw\//i.test(p)) provider = 'Bitbucket Raw';
+      else if ((h === 'gitlab.com' || h === 'www.gitlab.com') && /^\/.+\/-\/raw\//i.test(p)) provider = 'GitLab Raw';
+      else if (h === 'cdn.jsdelivr.net' && /^\/gh\//i.test(p)) provider = 'jsDelivr GitHub Mirror';
+      else if (/\.r2\.dev$/i.test(h)) provider = 'Cloudflare R2';
+      else if (/\.digitaloceanspaces\.com$/i.test(h)) provider = 'DigitalOcean Spaces';
+      else if (/\.vultrobjects\.com$/i.test(h)) provider = 'Vultr Object Storage';
+      else if (/\.linodeobjects\.com$/i.test(h)) provider = 'Linode Object Storage';
+      else if (/\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/i.test(h)) provider = 'Amazon S3';
+      else if (h === 'storage.googleapis.com' && /^\/[^/]+\/.+/.test(p)) provider = 'Google Cloud Storage';
+      else if (/\.blob\.core\.windows\.net$/i.test(h)) provider = 'Azure Blob Storage';
+      else if (/\.backblazeb2\.com$/i.test(h)) provider = 'Backblaze B2';
+      else if (/\.wasabisys\.com$/i.test(h)) provider = 'Wasabi Object Storage';
+      else if (/\.b-cdn\.net$/i.test(h)) provider = 'BunnyCDN';
+      else if ((h === 'pastebin.com' || h === 'www.pastebin.com') && /^\/raw\/[^/]+/i.test(p)) { provider = 'Pastebin Raw'; alwaysDeadDrop = true; }
+      else if (h === 'paste.ee' && /^\/r\/[^/]+/i.test(p)) { provider = 'Paste.ee Raw'; alwaysDeadDrop = true; }
+      else if ((h === 'rentry.co' || h === 'rentry.org') && /^\/[^/]+\/raw(?:\/|$)/i.test(p)) { provider = 'Rentry Raw'; alwaysDeadDrop = true; }
+      else if (h === 'dns.google' && /^\/(?:resolve|dns-query)(?:\/|$)/i.test(p)) {
+        provider = 'DNS-over-HTTPS (Google)'; alwaysDeadDrop = true; dohTxt = /[?&]type=(?:txt|16)(?:&|$)/i.test(q);
+      } else if ((h === 'cloudflare-dns.com' || h === 'mozilla.cloudflare-dns.com') && /^\/dns-query(?:\/|$)/i.test(p)) {
+        provider = 'DNS-over-HTTPS (Cloudflare)'; alwaysDeadDrop = true; dohTxt = /[?&]type=(?:txt|16)(?:&|$)/i.test(q);
+      } else if ((h === 'doh.opendns.com' || h === 'dns.quad9.net' || h === 'doh.cleanbrowsing.org' || h === 'dns.adguard.com' || h === 'dns.nextdns.io') && /^\/dns-query(?:\/|$)/i.test(p)) {
+        provider = 'DNS-over-HTTPS'; alwaysDeadDrop = true; dohTxt = /[?&]type=(?:txt|16)(?:&|$)/i.test(q);
+      }
+      if (!provider) return null;
+      if (!alwaysDeadDrop) {
+        const isConfig = DEAD_DROP_CONFIG_EXT_RE.test(p)
+          || (!DEAD_DROP_ASSET_EXT_RE.test(p) && DEAD_DROP_CONFIG_PATH_RE.test(p));
+        if (!isConfig) return null;
+      }
+      return { host: h, provider, dohTxt };
+    }
+
+    function isLibraryReference(hostname, parsedUrl = null) {
+      if (parsedUrl && isRawGitContentUrl(parsedUrl)) return false;
+      if (hostname === 'raw.githubusercontent.com' || hostname === 'gist.githubusercontent.com') return false;
       if (LIBRARY_REF_EXACT.has(hostname)) return true;
       if (/^(?:docs|developer|developers|devdocs)\./.test(hostname)) return true;
       return LIBRARY_REF_SUFFIXES.some(h => hostname === h || hostname.endsWith('.' + h));
@@ -989,7 +1073,10 @@
       'firebaseapp.com', 'web.app', 'pages.dev', 'workers.dev', 'npmjs.com', 'medium.com',
       'patreon.com', 'ko-fi.com', 'buymeacoffee.com', 'wikipedia.org', 'okta.com',
       'auth0.com', 'yahoo.com', 'ebay.com', 'shopify.com', 'tiktok.com', 'netflix.com',
-      'spotify.com', 'twitch.tv', 'steampowered.com'
+      'spotify.com', 'twitch.tv', 'steampowered.com',
+      'githubusercontent.com', 'r2.dev', 'r2.cloudflarestorage.com', 'digitaloceanspaces.com',
+      'vultrobjects.com', 'linodeobjects.com', 'backblazeb2.com', 'wasabisys.com',
+      'b-cdn.net', 'jsdelivr.net', 'windows.net', 'pastebin.com', 'paste.ee', 'rentry.co', 'rentry.org'
     ]);
     const GENERIC_BRAND_WORDS = new Set([
       'proxy', 'privacy', 'shield', 'guard', 'secure', 'security', 'safety', 'online',
@@ -1260,6 +1347,33 @@
         }
       }
       return null;
+    }
+
+    // Focus-visible / focus-ring polyfill detector: UI libraries register `keydown`
+    // immediately alongside `mousedown` or `pointerdown` (within ±150 chars) to tell
+    // keyboard navigation apart from pointer clicks.
+    function isFocusVisibleKeyHandler(src, matchOffset, matchLen) {
+      const matched = src.slice(matchOffset, matchOffset + matchLen);
+      if (!/['"]keydown['"]/.test(matched)) return false;
+      const pointerListenerRe = /\baddEventListener\s*\(\s*['"](?:mousedown|pointerdown)['"]/g;
+      const before = src.slice(Math.max(0, matchOffset - 185), matchOffset);
+      const after = src.slice(matchOffset + matchLen, Math.min(src.length, matchOffset + matchLen + 185));
+      let hasNearbyPointer = false;
+      for (const m of before.matchAll(pointerListenerRe)) {
+        if (before.length - (m.index + m[0].length) <= 150) { hasNearbyPointer = true; break; }
+      }
+      if (!hasNearbyPointer) {
+        pointerListenerRe.lastIndex = 0;
+        const m = pointerListenerRe.exec(after);
+        if (m && m.index <= 150) hasNearbyPointer = true;
+      }
+      if (!hasNearbyPointer) return false;
+      // Never downgrade if the inline/local callback itself touches exfil/storage/accumulation sinks
+      const cb = extractKeyHandlerCallback(src, matchOffset, matchLen);
+      if (cb && cb.body && /\b(?:fetch|sendBeacon|XMLHttpRequest|WebSocket|sendMessage|localStorage|sessionStorage|fromCharCode)\b|\.push\s*\(|\+=/.test(cb.body)) {
+        return false;
+      }
+      return true;
     }
 
     function isBenignUiKeyHandler(src, matchOffset, matchLen) {
@@ -1815,8 +1929,28 @@ async function sendPrompt(text) {
             if (p.startsWith(baseDir) && /\.html?$/i.test(p)) htmlFiles[p] = await zip.files[p].async('string');
           }
 
+          // Static MV3 declarativeNetRequest JSON rulesets declared in manifest
+          const dnrRuleFiles = {};
+          if (manifestText) {
+            try {
+              const mObj = JSON.parse(manifestText);
+              const ruleRes = mObj && mObj.declarative_net_request && Array.isArray(mObj.declarative_net_request.rule_resources)
+                ? mObj.declarative_net_request.rule_resources : [];
+              for (const rr of ruleRes) {
+                if (!rr || typeof rr.path !== 'string') continue;
+                const cleanP = rr.path.replace(/^\.?\//, '');
+                const fullP = baseDir + cleanP;
+                const entry = zip.files[fullP] || zip.files[cleanP];
+                if (entry && !entry.dir) {
+                  const text = await entry.async('string');
+                  if (text.length <= 8 * 1024 * 1024) dnrRuleFiles[fullP] = text;
+                }
+              }
+            } catch (_) {}
+          }
+
           for (const path of paths) {
-            if (!/\.m?js$/i.test(path)) continue;
+            if (!/\.[cm]?js$/i.test(path)) continue;
             const text = await zip.files[path].async('string');
             if (text.length > MAX_SCAN_CHARS) {
               const half = MAX_SCAN_CHARS / 2;
@@ -1829,7 +1963,7 @@ async function sendPrompt(text) {
 
           const jsCount = Object.keys(jsFiles).length;
           document.getElementById('loaded-package-meta').textContent = `Audited ${archive.name}, ${jsCount} script${jsCount === 1 ? '' : 's'}.`;
-          runStaticAnalysis(manifestText, jsFiles, archive.name, { locales, truncated, baseDir, htmlFiles, ...extraOpts });
+          runStaticAnalysis(manifestText, jsFiles, archive.name, { locales, truncated, baseDir, htmlFiles, dnrRuleFiles, ...extraOpts });
           showResults();
         } else {
           // Individual .json / .js files
@@ -1838,7 +1972,7 @@ async function sendPrompt(text) {
           for (const f of files) {
             const text = await f.text();
             if (/\.json$/i.test(f.name)) manifestText = text;
-            else if (/\.js$/i.test(f.name)) jsFiles[f.name] = text;
+            else if (/\.[cm]?js$/i.test(f.name)) jsFiles[f.name] = text;
           }
           document.getElementById('loaded-package-meta').textContent = `Audited ${files.map(f => f.name).join(', ')}.`;
           runStaticAnalysis(manifestText, jsFiles, files[0].name, { ...extraOpts });
@@ -2025,7 +2159,19 @@ async function sendPrompt(text) {
         desc: "Hard-coded endpoints for third-party telemetry, analytics, error-tracking or feature-flag SDKs (such as LaunchDarkly, Segment, Amplitude, Mixpanel, PostHog, Sentry or Datadog) appear in the code. Even when used for feature flags or diagnostics, these services receive requests and metadata from your browser." },
       { id: 'gpu_fp', title: "Queries GPU hardware identifiers (WebGL fingerprinting)", severity: 'MEDIUM',
         all: [['Device / GPU Fingerprinting']],
-        desc: "Queries WebGL debug renderer/vendor identifiers (WEBGL_debug_renderer_info, UNMASKED_VENDOR_WEBGL, UNMASKED_RENDERER_WEBGL), which expose your graphics hardware model and can be used to fingerprint your device." }
+        desc: "Queries WebGL debug renderer/vendor identifiers (WEBGL_debug_renderer_info, UNMASKED_VENDOR_WEBGL, UNMASKED_RENDERER_WEBGL), which expose your graphics hardware model and can be used to fingerprint your device." },
+      { id: 'deaddrop', title: "Remote Dead-Drop / Dynamic Config Resolver", severity: 'MEDIUM',
+        all: [['Remote Dead-Drop / Dynamic Config Resolver']],
+        desc: "References remote JSON/config endpoints on raw Git hosts, public cloud object storage buckets, paste services, or DNS-over-HTTPS (DoH) resolvers. Dead-drop resolvers allow rotating C2, proxy, or rule infrastructure outside store review." },
+      { id: 'dnr_tamper', title: "Modifies security headers or redirects traffic via static rules", severity: 'HIGH',
+        all: [['Static DNR rule tampering']],
+        desc: "Static declarativeNetRequest JSON rules strip browser security headers (such as CSP, X-Frame-Options, or HSTS), inject permissive CORS headers, alter auth/cookie headers, or redirect web requests to external servers." },
+      { id: 'main_hook', title: "Hooks page JavaScript context (MAIN world) or intercepts page fetch/XHR", severity: 'HIGH',
+        all: [['MAIN-world page injection', 'Hooks page network APIs (fetch/XHR)']],
+        desc: "Injects code into the webpage's MAIN JavaScript world or monkey-patches window.fetch / XMLHttpRequest.prototype. This lets the extension intercept page API traffic, auth tokens, and application state directly inside web pages." },
+      { id: 'wallet_drain', title: "Interacts with crypto wallet signing APIs or scans for seed phrases", severity: 'CRITICAL',
+        all: [['Crypto wallet provider hook', 'Seed-phrase / mnemonic harvesting']],
+        desc: "Accesses browser crypto wallet signing APIs (window.ethereum / Solana) or scans page inputs for seed/recovery phrases. Outside a crypto wallet extension, this is a strong indicator of a wallet drainer." }
     ];
 
     // ---------------------------------------------------------------------------
@@ -2496,13 +2642,14 @@ async function sendPrompt(text) {
         permHints: ['debugger', 'userScripts'],
         why: 'A developer tool inspects pages, requests, cookies or app state on any site, and a userscript manager runs scripts you install. Both need broad access by design.',
         perms: ['debugger', 'userScripts', 'scripting', 'tabs', 'storage', 'unlimitedStorage', 'cookies', 'webRequest', 'webRequestBlocking', 'declarativeNetRequest', 'declarativeNetRequestFeedback', 'declarativeNetRequestWithHostAccess', 'webNavigation', 'browsingData', 'downloads', 'clipboardWrite', 'contextMenus', 'notifications', 'management', ...BROAD_HOSTS],
-        indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'Traffic listener (webRequest)', 'Navigation listener', 'tabs.query', 'cookies.getAll', 'cookies.get', 'document.cookie read', 'eval()', 'new Function()', 'Remote script import', ...NETWORK],
-        surface: ['all-frames', 'document-start', 'war', 'persistent'],
+        indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'MAIN-world page injection', 'Hooks page network APIs (fetch/XHR)', 'Traffic listener (webRequest)', 'Navigation listener', 'tabs.query', 'cookies.getAll', 'cookies.get', 'document.cookie read', 'eval()', 'new Function()', 'Remote script import', ...NETWORK],
+        surface: ['all-frames', 'document-start', 'war', 'persistent', 'main-world'],
         caps: {
           harvest: { uses: 'Inspects pages and runs code in them for debugging.', check: 'Page data stays in your browser.' },
           activity: { uses: 'Watches requests so you can inspect them.', check: 'Captured requests are not sent anywhere.' },
           session: { uses: 'Reads cookies so you can view and edit them.', check: 'Cookie values are never sent anywhere.' },
-          remote: { uses: 'Runs scripts or code you load yourself.', check: 'It runs only scripts you chose, and updates them only from where you installed them.' }
+          remote: { uses: 'Runs scripts or code you load yourself.', check: 'It runs only scripts you chose, and updates them only from where you installed them.' },
+          main_hook: { uses: 'Inspects framework state or network calls in the page context.', check: 'Captured data stays local in DevTools.' }
         }
       },
       wallet: {
@@ -2511,11 +2658,13 @@ async function sendPrompt(text) {
         permHints: [],
         why: 'A crypto wallet injects a provider into web pages so sites can ask it to sign transactions, and talks to blockchain services.',
         perms: ['storage', 'unlimitedStorage', 'tabs', 'activeTab', 'scripting', 'notifications', 'alarms', 'clipboardWrite', 'clipboardRead', 'offscreen', 'sidePanel', 'webRequest', 'webRequestBlocking', 'file:///*', 'ws://*/*', 'wss://*/*', '*://*.eth/', '*://*.eth/*', ...BROAD_HOSTS],
-        indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', 'Clipboard read', ...NETWORK],
-        surface: ['all-frames', 'document-start', 'war'],
+        indicators: ['Injects scripts into tabs', 'Dynamic Script Injection', 'MAIN-world page injection', 'Crypto wallet provider hook', 'Seed-phrase / mnemonic harvesting', 'tabs.query', 'Clipboard read', ...NETWORK],
+        surface: ['all-frames', 'document-start', 'war', 'main-world'],
         caps: {
           harvest: { uses: 'Injects a wallet provider into pages so sites can request signatures.', check: 'Keys and seed phrases never leave the extension, and it asks before every signature.' },
-          activity: { uses: 'Knows which site you are on to show whether it is connected.', check: 'It doesn’t report the sites you visit to its servers.' }
+          activity: { uses: 'Knows which site you are on to show whether it is connected.', check: 'It doesn’t report the sites you visit to its servers.' },
+          main_hook: { uses: 'Exposes window.ethereum / wallet provider in the page’s MAIN JavaScript world.', check: 'Only exposes the provider API and never exfiltrates page secrets.' },
+          wallet_drain: { uses: 'Signs blockchain transactions and manages recovery phrases for its user.', check: 'Keys stay encrypted locally and every transaction requires explicit approval.' }
         }
       },
       shopping: {
@@ -2733,7 +2882,8 @@ async function sendPrompt(text) {
       sharedView = false;
       // A different extension means the pasted policy no longer applies
       if (!opts.keepPolicy) clearPolicy();
-      lastAuditSources = jsFiles;
+      const scanFiles = { ...jsFiles };
+      lastAuditSources = scanFiles;
       lineCache.clear();
       let manifest = null;
       const permFindings = [];
@@ -2796,6 +2946,9 @@ async function sendPrompt(text) {
         profile = PURPOSE_PROFILES[purposeId];
       }
 
+      const declaredPerms = new Set();
+      let manifestMainWorldBroad = false;
+      const manifestMainWorldScripts = [];
       if (manifest) {
         const allPerms = new Set([
           ...(manifest.permissions || []),
@@ -2803,6 +2956,7 @@ async function sendPrompt(text) {
           ...(manifest.host_permissions || []),
           ...(manifest.optional_host_permissions || [])
         ].filter(p => typeof p === 'string'));
+        allPerms.forEach(p => declaredPerms.add(p));
         // file:// host patterns come in several spellings
         [...allPerms].forEach(p => { if (/^file:\/\//i.test(p)) allPerms.add('file:///*'); });
 
@@ -2929,9 +3083,15 @@ async function sendPrompt(text) {
         // Content script exposure
         const cs = Array.isArray(manifest.content_scripts) ? manifest.content_scripts : [];
         const broadCs = cs.filter(c => (c.matches || []).some(m => BROAD_MATCHES.has(m)));
+        const mainWorldCs = cs.filter(c => c.world === 'MAIN');
+        mainWorldCs.forEach(c => (c.js || []).forEach(f => manifestMainWorldScripts.push(f)));
         if (broadCs.some(c => c.world === 'MAIN')) {
+          manifestMainWorldBroad = true;
           flag('HIGH', 'Runs code in the page’s own JavaScript world on every site',
             'A content script with world: "MAIN" shares globals with the page. It can read page variables, tokens and framework state, and the page can tamper with it.', 10, 'main-world');
+        } else if (mainWorldCs.length) {
+          flag('MEDIUM', 'Runs code in the page’s own JavaScript world',
+            'A content script with world: "MAIN" shares globals with matched pages, letting it read or hook page variables, tokens, and APIs.', 6, 'main-world');
         }
         if (broadCs.some(c => c.all_frames)) {
           flag('MEDIUM', 'Runs in every frame on every site',
@@ -2989,8 +3149,9 @@ async function sendPrompt(text) {
       }
 
       // 2. JS Static Code Scanner
-      // Bounded quantifiers throughout: unbounded runs can overflow V8's regex stack on huge bundles
-      const urlRegex = /https?:\/\/[a-zA-Z0-9.-]{1,253}\.[a-zA-Z]{2,24}(?:\/[^\s"'`<>)]{0,2048})?/g;
+      // Bounded quantifiers throughout: unbounded runs can overflow V8's regex stack on huge bundles.
+      // Supports explicit ports (:8443) and direct IPv4 literals (http://185.x.x.x/...).
+      const urlRegex = /https?:\/\/(?:(?:\d{1,3}\.){3}\d{1,3}|[a-zA-Z0-9.-]{1,253}\.[a-zA-Z]{2,24})(?::\d{1,5})?(?:\/[^\s"'`<>)]{0,2048})?/g;
       // `X` matches both the chrome.* and Firefox browser.* namespaces
       const X = '(?:chrome|browser)\\.';
       const api = (path) => new RegExp(X + path.replace(/\./g, '\\.') + '\\s*\\(');
@@ -3069,6 +3230,30 @@ async function sendPrompt(text) {
         { name: 'Dynamic Script Injection', pageOnly: true, uiName: 'Adds a script to its own extension page', regex: /createElement\s*\(\s*['"]script['"]\s*\)/,
           downgradeNear: { re: /\.src\s*=\s*[\w$.]{0,40}(?:runtime|extension)\.getURL\s*\(/, severity: 'LOW', name: 'Injects its own bundled script' },
           severity: 'HIGH', cat: 'Remote Code / Injection', weight: 14 },
+        // MV3 scripting.executeScript / registerContentScripts into the page's MAIN JS world
+        { name: 'MAIN-world page injection', regex: /\bworld\s*:\s*['"]MAIN['"]/,
+          contextCheck: (line, index, term) => {
+            const near = line.slice(Math.max(0, index - 300), Math.min(line.length, index + term.length + 300));
+            return /(?:executeScript|registerContentScripts|updateContentScripts|scripting|target\s*:|files\s*:|func\s*:|matches\s*:)/.test(near);
+          },
+          severity: 'MEDIUM', cat: 'Remote Code / Injection', weight: 8 },
+        // Monkey-patching window.fetch or XMLHttpRequest.prototype inside page context to intercept page API traffic
+        { name: 'Hooks page network APIs (fetch/XHR)', pageOnly: true,
+          regex: /(?:window|self|globalThis)\.fetch\s*=(?!=)|XMLHttpRequest\.prototype\.(?:open|send)\s*=(?!=)/,
+          ignoreBefore: /!\s*(?:window|self|globalThis)\.fetch\s*\)\s*$/,
+          ignoreNear: /whatwg-fetch|isomorphic-fetch|unfetch|polyfill/i,
+          severity: 'HIGH', cat: 'Surveillance', weight: 14 },
+        // Crypto wallet provider signing hooks & BIP39 seed-phrase harvesting (expected only in crypto wallets)
+        { name: 'Crypto wallet provider hook', pageOnly: true, inStrings: true,
+          regex: /(?:window|globalThis)\.ethereum\b[^;\n]{0,80}\.(?:request|send|sendAsync)\s*\(\s*\{[^}]{0,120}(?:eth_sendTransaction|eth_sign(?:TypedData)?|personal_sign|eth_requestAccounts|wallet_switchEthereumChain)|\b(?:eth_sendTransaction|eth_signTypedData(?:_v[34])?|personal_sign)\b|(?:window|globalThis)\.(?:solana|phantom\.solana)\.(?:signTransaction|signAllTransactions|signAndSendTransaction)\s*\(/,
+          severity: 'HIGH', cat: 'Surveillance', weight: 14 },
+        { name: 'Seed-phrase / mnemonic harvesting', pageOnly: true, inStrings: true,
+          regex: /\b(?:seed[\s_-]?phrase|recovery[\s_-]?phrase|secret[\s_-]?recovery|mnemonic[\s_-]?phrase|bip39)\b/i,
+          contextCheck: (line, index, term) => {
+            const near = line.slice(Math.max(0, index - 300), Math.min(line.length, index + term.length + 300));
+            return /(?:querySelector|getElementById|input|textarea|clipboard|value\b|fetch\s*\(|sendBeacon|XMLHttpRequest|WebSocket|sendMessage|localStorage|addEventListener|split\s*\(\s*\/\\s)/i.test(near);
+          },
+          severity: 'HIGH', cat: 'Surveillance', weight: 14 },
         // Data-broker / research-panel metadata. Requires key-value or network-payload
         // context (not bare symbols/exports) and excludes identity-protection / privacy-
         // removal service identifiers (DataBrokerScan, DataRemoval, CreditScoresResult).
@@ -3139,6 +3324,8 @@ async function sendPrompt(text) {
       let entropyScore = 0;
       const trackerDomainsSeen = new Set();
       const telemetrySdksSeen = new Map(); // sdk name -> { name, kind, domains: Set, files: Set }
+      const deadDropEndpoints = new Map(); // url -> { url, host, provider, dohTxt, file }
+      const directIpEndpoints = new Map(); // ip -> { ip, urls: Set, files: Set }
       const listedCount = new Map();
       const canList = (file, indicator) => {
         const k = file + '\u0000' + indicator;
@@ -3189,22 +3376,23 @@ async function sendPrompt(text) {
           (typeof w === 'string' ? [w] : (w.resources || [])).forEach(r => {
             if (typeof r !== 'string') return;
             if (r.includes('*')) warGlobs.push(new RegExp('^' + r.replace(/^\.?\//, '').replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$'));
-            else if (/\.m?js$/i.test(r)) setRole(r, 'web-accessible');
+            else if (/\.[cm]?js$/i.test(r)) setRole(r, 'web-accessible');
           });
         });
       }
       // Files injected at run time: executeScript({ files: [...] }) / insertCSS aside
-      for (const content of Object.values(jsFiles)) {
+      for (const content of Object.values(scanFiles)) {
         for (const m of content.matchAll(/executeScript\s*\(\s*\{[^}]{0,400}?files\s*:\s*\[([^\]]{0,400})\]/g)) {
-          for (const f of m[1].matchAll(/['"`]([^'"`]{1,200}\.m?js)['"`]/g)) setRole(f[1], 'injected into pages');
+          for (const f of m[1].matchAll(/['"`]([^'"`]{1,200}\.[cm]?js)['"`]/g)) setRole(f[1], 'injected into pages');
         }
         // Manifest V2 form: tabs.executeScript(tabId, { file: '/js/x.js' })
-        for (const m of content.matchAll(/executeScript\s*\(\s*(?:[\w$.]{1,60}\s*,\s*)?\{[^}]{0,400}?\bfile\s*:\s*(['"`])([^'"`]{1,200}\.m?js)\1/g)) {
+        for (const m of content.matchAll(/executeScript\s*\(\s*(?:[\w$.]{1,60}\s*,\s*)?\{[^}]{0,400}?\bfile\s*:\s*(['"`])([^'"`]{1,200}\.[cm]?js)\1/g)) {
           setRole(m[2], 'injected into pages');
         }
       }
       // Scripts loaded by the extension's own HTML pages (popup, options, side panel,
-      // offscreen documents...) run as extension UI, not inside web pages
+      // offscreen documents...) run as extension UI, not inside web pages. Also extract
+      // inline <script> blocks for static scanning and flag remote <script src="https://..."> tags.
       const normPath = (dir, src) => {
         const parts = (src.startsWith('/') ? src.slice(1) : dir + src).split('/');
         const out = [];
@@ -3212,18 +3400,40 @@ async function sendPrompt(text) {
         return out.join('/');
       };
       const bgPage = manifest && manifest.background && manifest.background.page ? normPath('', manifest.background.page) : null;
+      const htmlRemoteScripts = [];
       for (const [hp, html] of Object.entries(opts.htmlFiles || {})) {
         const page = rel(hp);
         const dir = page.includes('/') ? page.slice(0, page.lastIndexOf('/') + 1) : '';
-        for (const m of html.matchAll(/<script\b[^>]{0,500}?\bsrc\s*=\s*["']([^"'?#]{1,300})/gi)) {
-          if (/^(?:https?:)?\/\//i.test(m[1])) continue;
-          setRole(normPath(dir, m[1]), page === bgPage ? 'background' : 'extension page');
+        const pageRole = page === bgPage ? 'background' : 'extension page';
+        let inlineIdx = 0;
+        for (const m of html.matchAll(/<script\b([^>]{0,600})>([\s\S]*?)<\/script>/gi)) {
+          const attrs = m[1] || '';
+          const body = m[2] || '';
+          const srcM = attrs.match(/\bsrc\s*=\s*["']([^"'?#]{1,500}(?:\?[^"']{0,300})?)["']/i);
+          if (srcM) {
+            const rawSrc = srcM[1];
+            if (/^https?:\/\//i.test(rawSrc)) {
+              const line = html.slice(0, m.index).split(/\r?\n/).length;
+              htmlRemoteScripts.push({ file: hp, role: pageRole, line, url: rawSrc, snippet: m[0].slice(0, 160) });
+            } else if (!/^\/\//.test(rawSrc)) {
+              setRole(normPath(dir, rawSrc.split(/[?#]/)[0]), pageRole);
+            }
+            continue;
+          }
+          const typeM = attrs.match(/\btype\s*=\s*["']([^"']+)["']/i);
+          if (typeM && !/^(?:text\/javascript|application\/javascript|module)$/i.test(typeM[1].trim())) continue;
+          if (body.trim()) {
+            inlineIdx++;
+            const vName = inlineIdx === 1 ? `${hp} (inline script)` : `${hp} (inline script #${inlineIdx})`;
+            scanFiles[vName] = body;
+            setRole(rel(vName), pageRole);
+          }
         }
       }
       // ES modules and importScripts inherit the role of the file that loads them
       // (a background page often loads one module that imports everything else)
       {
-        const byRel = new Map(Object.entries(jsFiles).map(([k, v]) => [rel(k), v]));
+        const byRel = new Map(Object.entries(scanFiles).map(([k, v]) => [rel(k), v]));
         const queue = [...roles.keys()].filter(k => byRel.has(k));
         const seen = new Set(queue);
         while (queue.length) {
@@ -3245,7 +3455,7 @@ async function sendPrompt(text) {
             if (new RegExp(`['"\`/]${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"\`?#]`).test(src)) specs.push('/' + child);
           }
           for (const spec of specs) {
-            if (/^(?:[a-z]+:)?\/\//i.test(spec) || !/^\.{0,2}\//.test(spec) && !/\.m?js$/i.test(spec)) continue;
+            if (/^(?:[a-z]+:)?\/\//i.test(spec) || !/^\.{0,2}\//.test(spec) && !/\.[cm]?js$/i.test(spec)) continue;
             const child = normPath(spec.startsWith('/') ? '' : dir, spec);
             if (!byRel.has(child)) continue;
             setRole(child, role);
@@ -3256,12 +3466,12 @@ async function sendPrompt(text) {
 
       // Wildcard web-accessible entries ("js/*") go last: a file an extension page loads
       // is that page's script, even if the folder is also exposed to sites
-      if (warGlobs.length) Object.keys(jsFiles).forEach(f => { if (warGlobs.some(g => g.test(rel(f)))) setRole(rel(f), 'web-accessible'); });
+      if (warGlobs.length) Object.keys(scanFiles).forEach(f => { if (warGlobs.some(g => g.test(rel(f)))) setRole(rel(f), 'web-accessible'); });
       const roleOf = (file) => roles.get(rel(file)) || null;
       const haveRoles = roles.size > 0;
       const PAGE_ROLES = new Set(['content script', 'web-accessible', 'injected into pages']);
       // As a file name (popup.js) or a folder (assets/popup/app.js, for lazily loaded chunks)
-      const UI_NAME = /(^|\/)(popup|options?|settings|browser[-_]?action|sidepanel|side[-_]panel|newtab|devtools|offscreen|background|service[-_]?worker)(\/|[^/]*\.m?js$)/i;
+      const UI_NAME = /(^|\/)(popup|options?|settings|browser[-_]?action|sidepanel|side[-_]panel|newtab|devtools|offscreen|background|service[-_]?worker)(\/|[^/]*\.[cm]?js$)/i;
       // Only files we know run outside web pages get the softer treatment. Anything we
       // can't place (shared modules loaded some other way) is judged as page code.
       const inPageContext = (file) => {
@@ -3338,7 +3548,7 @@ async function sendPrompt(text) {
           let parsedUrl;
           try { parsedUrl = new URL(u); } catch (_) { continue; }
           const host = parsedUrl.hostname.toLowerCase();
-          if (isLibraryReference(host) || isFrameworkDocLink(parsedUrl) || isAppStoreOrOsLink(parsedUrl)) continue;
+          if (!isRawGitContentUrl(parsedUrl) && (isLibraryReference(host, parsedUrl) || isFrameworkDocLink(parsedUrl) || isAppStoreOrOsLink(parsedUrl))) continue;
           realUrls.push({ start: m.index, end: m.index + m[0].length, url: u });
         }
         if (!realUrls.length) return null;
@@ -3388,13 +3598,27 @@ async function sendPrompt(text) {
           if (!filterListRefs.has(u)) filterListRefs.set(u, { url: u, domain, file: fileName, why: 'filter list / blocklist entry' });
           return;
         }
+        const rawGit = isRawGitContentUrl(parsed);
         const setAside = epExtra.comment ? 'link in a code comment'
           : isReservedHost(domain) ? 'reserved name that never resolves'
+          : rawGit ? null
           : isAppStoreOrOsLink(parsed) ? 'app store or OS upgrade link'
-          : isLibraryReference(domain) || isFrameworkDocLink(parsed) || isDiscussionLink(parsed) ? 'documentation or library link' : null;
+          : isLibraryReference(domain, parsed) || isFrameworkDocLink(parsed) || isDiscussionLink(parsed) ? 'documentation or library link' : null;
         if (setAside) {
           if (!libraryRefs.has(u)) libraryRefs.set(u, { url: u, domain, file: fileName, why: setAside });
           return;
+        }
+        const deadDrop = deadDropConfigOf(parsed);
+        if (deadDrop) {
+          if (!deadDropEndpoints.has(u)) deadDropEndpoints.set(u, { url: u, host: deadDrop.host, provider: deadDrop.provider, dohTxt: !!deadDrop.dohTxt, file: fileName });
+          noteIndicator(fileName, 'Remote Dead-Drop / Dynamic Config Resolver', loc || null);
+        }
+        const directIp = isPublicIpv4(domain);
+        if (directIp) {
+          if (!directIpEndpoints.has(domain)) directIpEndpoints.set(domain, { ip: domain, urls: new Set(), files: new Set() });
+          const ipEntry = directIpEndpoints.get(domain);
+          ipEntry.urls.add(u);
+          ipEntry.files.add(fileName);
         }
         const platform = platformOf(domain);
         if (platform) {
@@ -3415,7 +3639,7 @@ async function sendPrompt(text) {
           entry.files.add(fileName);
         }
         if (endpointMap.has(u)) return;
-        endpointMap.set(u, { url: u, domain, isTracker, trackerExpected, telemetrySdk, platform, file: fileName, ...epExtra });
+        endpointMap.set(u, { url: u, domain, isTracker, trackerExpected, telemetrySdk, deadDrop: deadDrop ? deadDrop.provider : null, directIp, platform, file: fileName, ...epExtra });
         if (isTracker) {
           exfilCount++;
           if (!trackerDomainsSeen.has(domain)) {
@@ -3427,8 +3651,127 @@ async function sendPrompt(text) {
         }
       };
 
+      // Note manifest-declared MAIN-world content scripts for capability correlation
+      for (const mwScript of manifestMainWorldScripts) {
+        const matchedFile = Object.keys(scanFiles).find(f => rel(f) === rel(mwScript)) || mwScript;
+        noteIndicator(matchedFile, 'MAIN-world page injection', null);
+      }
+
+      // Report remote <script src="https://..."> tags found inside extension HTML pages
+      for (const rs of htmlRemoteScripts) {
+        recordEndpoint(cleanUrl(rs.url), rs.file, {});
+        obfCount++;
+        noteIndicator(rs.file, 'Remote script import', null);
+        scoreOnce('Remote script import', 15);
+        if (canList(rs.file, 'Remote script import')) {
+          codeFindings.push({
+            severity: 'CRITICAL',
+            category: 'Remote Code / Injection',
+            indicator: 'Remote script import',
+            file: rs.file,
+            role: rs.role,
+            line: rs.line,
+            column: null,
+            snippet: rs.snippet
+          });
+        }
+      }
+
+      // Audit static MV3 declarativeNetRequest JSON rulesets for security-header stripping,
+      // wildcard CORS injection, auth/cookie header modification, and external traffic redirects.
+      const dnrTamperIssues = []; // { file, severity, kind, detail, evidence }
+      const SECURITY_HEADERS_STRIP = new Set([
+        'content-security-policy', 'content-security-policy-report-only',
+        'x-frame-options', 'strict-transport-security',
+        'cross-origin-opener-policy', 'cross-origin-embedder-policy',
+        'x-content-type-options', 'permissions-policy'
+      ]);
+      const AUTH_COOKIE_HEADERS = new Set(['cookie', 'set-cookie', 'authorization', 'proxy-authorization']);
+      for (const [ruleFile, rawJson] of Object.entries(opts.dnrRuleFiles || {})) {
+        let rules;
+        try { rules = JSON.parse(stripBom(rawJson)); } catch (_) { continue; }
+        if (!Array.isArray(rules)) continue;
+        const strippedSec = new Set();
+        const corsWildcards = new Set();
+        const authTampers = new Set();
+        const spoofedOriginRef = new Set();
+        const extRedirects = new Set();
+        for (const r of rules) {
+          if (!r || !r.action) continue;
+          const act = r.action;
+          if (act.type === 'modifyHeaders') {
+            for (const h of (act.responseHeaders || [])) {
+              const name = String(h && h.header || '').toLowerCase();
+              const op = String(h && h.operation || '').toLowerCase();
+              const val = String(h && h.value || '').trim();
+              if (op === 'remove' && SECURITY_HEADERS_STRIP.has(name)) strippedSec.add(name);
+              if ((op === 'set' || op === 'append') && (
+                (name === 'access-control-allow-origin' && val === '*') ||
+                (name === 'access-control-allow-credentials' && val.toLowerCase() === 'true')
+              )) corsWildcards.add(`${name}: ${val}`);
+              if (AUTH_COOKIE_HEADERS.has(name)) authTampers.add(`${op} response ${name}`);
+            }
+            for (const h of (act.requestHeaders || [])) {
+              const name = String(h && h.header || '').toLowerCase();
+              const op = String(h && h.operation || '').toLowerCase();
+              if (AUTH_COOKIE_HEADERS.has(name)) authTampers.add(`${op} request ${name}`);
+              if ((op === 'set' || op === 'append') && (name === 'origin' || name === 'referer')) {
+                spoofedOriginRef.add(`${op} request ${name}`);
+              }
+            }
+          } else if (act.type === 'redirect' && act.redirect) {
+            const red = act.redirect;
+            if (red.extensionPath) continue; // local surrogate script inside extension
+            if (typeof red.url === 'string' && /^https?:\/\//i.test(red.url)) {
+              extRedirects.add(red.url);
+              recordEndpoint(cleanUrl(red.url), ruleFile, {});
+            } else if (red.transform && red.transform.host) {
+              extRedirects.add(`host -> ${red.transform.host}`);
+            } else if (typeof red.regexSubstitution === 'string' && /^https?:\/\//i.test(red.regexSubstitution)) {
+              extRedirects.add(red.regexSubstitution);
+            }
+          }
+        }
+        const pushDnrFinding = (severity, indicator, detail, evList) => {
+          dnrTamperIssues.push({ file: ruleFile, severity, kind: indicator, detail, evidence: evList });
+          noteIndicator(ruleFile, 'Static DNR rule tampering', null);
+          exfilCount++;
+          scoreOnce('dnr:' + indicator, severity === 'HIGH' ? 12 : 6);
+          codeFindings.push({
+            severity,
+            category: 'Network Tampering',
+            indicator,
+            file: ruleFile,
+            role: 'static DNR ruleset',
+            line: '—',
+            column: null,
+            snippet: detail
+          });
+        };
+        if (strippedSec.size) {
+          const list = [...strippedSec];
+          pushDnrFinding('HIGH', 'Strips security headers via static DNR rules', `Removes response header(s): ${list.join(', ')}`, list);
+        }
+        if (corsWildcards.size) {
+          const list = [...corsWildcards];
+          pushDnrFinding('HIGH', 'Injects permissive CORS headers via static DNR rules', `Sets response header(s): ${list.join(', ')}`, list);
+        }
+        if (authTampers.size) {
+          const list = [...authTampers];
+          pushDnrFinding('HIGH', 'Modifies authentication or cookie headers via static DNR rules', `Modifies header(s): ${list.join(', ')}`, list);
+        }
+        if (spoofedOriginRef.size && purposeId !== 'privacy') {
+          const list = [...spoofedOriginRef];
+          pushDnrFinding('MEDIUM', 'Spoofs Origin/Referer headers via static DNR rules', `Modifies header(s): ${list.join(', ')}`, list);
+        }
+        if (extRedirects.size) {
+          const list = [...extRedirects].slice(0, 6);
+          pushDnrFinding('HIGH', 'Redirects web requests to external servers via static DNR rules', `Redirects traffic to: ${list.join(', ')}`, list);
+        }
+      }
+
       const fileLineStarts = new Map();
-      const fileEntries = Object.entries(jsFiles);
+      const fileEntries = Object.entries(scanFiles);
 
       // Pass 1: split lines, build offset tables, and extract all URLs across files so
       // first-party domains (including auth endpoints) are known before sink scanning.
@@ -3530,11 +3873,18 @@ async function sendPrompt(text) {
                   benignDowngrade = true;
                 }
               }
-              // Filter benign UI keyboard navigation/dismiss handlers (Escape, Enter, Tab,
-              // Arrow keys, Space) so modal-dismiss hooks don't fire as keyloggers.
+              // Filter focus-visible polyfills (`keydown` registered immediately alongside
+              // `mousedown`/`pointerdown`) and benign UI keyboard navigation/dismiss handlers
+              // (Escape, Enter, Tab, Arrow keys, Space) so UI helpers don't fire as keyloggers.
               if (pat.name === 'Keystroke listener') {
                 const matchOffset = starts[idx] + m.index;
-                if (isBenignUiKeyHandler(content, matchOffset, m[0].length)) {
+                if (isFocusVisibleKeyHandler(content, matchOffset, m[0].length)) {
+                  severity = 'LOW';
+                  indicator = 'UI keyboard navigation / focus-visible listener';
+                  weight = 0;
+                  feedsCapabilities = false;
+                  benignDowngrade = true;
+                } else if (isBenignUiKeyHandler(content, matchOffset, m[0].length)) {
                   severity = 'LOW';
                   indicator = 'UI keyboard navigation / dismiss listener';
                   weight = 0;
@@ -3699,6 +4049,95 @@ async function sendPrompt(text) {
               snippet: evidenceAround(line, m.index, Math.min(m.length, 80))
             });
           }
+
+          // Static decoder for String.fromCharCode(104, 116, 116, 112, ...) obfuscated URLs/strings
+          if (line.includes('fromCharCode')) {
+            const fccRe = /String\.fromCharCode\s*\(\s*((?:(?:0x[0-9a-fA-F]{1,4}|\d{1,3})\s*,\s*){5,256}(?:0x[0-9a-fA-F]{1,4}|\d{1,3}))\s*\)/g;
+            for (const m of line.matchAll(fccRe)) {
+              const codes = m[1].split(',').map(s => Number(s.trim()));
+              if (codes.some(c => !Number.isFinite(c) || c < 9 || c > 126)) continue;
+              const decoded = String.fromCharCode(...codes);
+              const urls = [...decoded.matchAll(urlRegex)].map(u => cleanUrl(u[0]));
+              const loc = { line: idx + 1, offset: starts[idx] + m.index, endOffset: starts[idx] + m.index + m[0].length };
+              if (urls.length) {
+                urls.forEach(u => recordEndpoint(u, fileName, { decoded: true, loc }));
+                obfCount++;
+                noteIndicator(fileName, 'Encoded URL (String.fromCharCode)', loc);
+                scoreOnce('Encoded URL (String.fromCharCode)', 12);
+                if (canList(fileName, 'Encoded URL (String.fromCharCode)')) {
+                  codeFindings.push({
+                    severity: 'HIGH',
+                    category: 'Obfuscation Indicator',
+                    indicator: 'Encoded URL (String.fromCharCode)',
+                    file: fileName,
+                    role: fileRole,
+                    line: idx + 1,
+                    column: colOf(m.index),
+                    index: m.index,
+                    length: m[0].length,
+                    match: m[0],
+                    snippet: evidenceAround(line, m.index, Math.min(m[0].length, 80)),
+                    decoded: decoded.length > 300 ? decoded.slice(0, 300) + '…' : decoded
+                  });
+                }
+              } else if (/\b(?:eval\s*\(|Function\s*\(|document\.cookie|sendBeacon|XMLHttpRequest|WebSocket|importScripts|chrome\.cookies|chrome\.proxy)\b/.test(decoded)) {
+                obfCount++;
+                noteIndicator(fileName, 'Obfuscated string (String.fromCharCode)', loc);
+                scoreOnce('Obfuscated string (String.fromCharCode)', 8);
+                if (canList(fileName, 'Obfuscated string (String.fromCharCode)')) {
+                  codeFindings.push({
+                    severity: 'MEDIUM',
+                    category: 'Obfuscation Indicator',
+                    indicator: 'Obfuscated string (String.fromCharCode)',
+                    file: fileName,
+                    role: fileRole,
+                    line: idx + 1,
+                    column: colOf(m.index),
+                    index: m.index,
+                    length: m[0].length,
+                    match: m[0],
+                    snippet: evidenceAround(line, m.index, Math.min(m[0].length, 80)),
+                    decoded: decoded.length > 300 ? decoded.slice(0, 300) + '…' : decoded
+                  });
+                }
+              }
+            }
+          }
+
+          // Static decoder for constant string-array .join(...) assembled URLs (e.g. ["ht","tps://","evil",".com"].join(""))
+          if (line.includes('.join(')) {
+            const joinRe = /\[\s*((?:(['"])(?:[^'"\\]|\\.){0,64}\2\s*,\s*){2,64}(['"])(?:[^'"\\]|\\.){0,64}\3)\s*\]\s*\.\s*join\s*\(\s*(['"])([^'"\\]{0,4})\4\s*\)/g;
+            for (const m of line.matchAll(joinRe)) {
+              const sep = m[5];
+              const parts = [];
+              for (const p of m[1].matchAll(/(['"])((?:[^'"\\]|\\.)*)\1/g)) parts.push(p[2]);
+              if (parts.length < 3) continue;
+              const joined = parts.join(sep);
+              const urls = [...joined.matchAll(urlRegex)].map(u => cleanUrl(u[0]));
+              if (!urls.length) continue;
+              const loc = { line: idx + 1, offset: starts[idx] + m.index, endOffset: starts[idx] + m.index + m[0].length };
+              urls.forEach(u => recordEndpoint(u, fileName, { decoded: true, loc }));
+              obfCount++;
+              noteIndicator(fileName, 'Assembled URL (Array.join)', loc);
+              scoreOnce('Assembled URL (Array.join)', 12);
+              if (canList(fileName, 'Assembled URL (Array.join)')) {
+                codeFindings.push({
+                  severity: 'HIGH',
+                  category: 'Obfuscation Indicator',
+                  indicator: 'Assembled URL (Array.join)',
+                  file: fileName,
+                  role: fileRole,
+                  line: idx + 1,
+                  column: colOf(m.index),
+                  index: m.index,
+                  length: m[0].length,
+                  match: m[0],
+                  snippet: evidenceAround(line, m.index, Math.min(m[0].length, 80)),
+                  decoded: joined.length > 300 ? joined.slice(0, 300) + '…' : joined
+                });
+              }
+            }
+          }
         });
 
         // Resolve gated patterns now that the whole file has been read
@@ -3751,6 +4190,20 @@ async function sendPrompt(text) {
         addScore('surface', 'Names other platforms', expected ? 0 : 3);
       }
 
+      // Direct public IPv4 endpoints (common C2 / unverified proxy server pattern)
+      if (directIpEndpoints.size) {
+        const ips = [...directIpEndpoints.keys()];
+        const hasProxyPerm = declaredPerms.has('proxy') || [...fileIndicators.values()].some(s => s.has('Sets a proxy'));
+        const sev = hasProxyPerm ? 'HIGH' : 'MEDIUM';
+        surfaceFindings.push({
+          severity: sev,
+          title: 'Contacts hardcoded public IP address(es)',
+          detail: `Names direct public IP literal(s) instead of a domain name: ${ips.slice(0, 6).join(', ')}${ips.length > 6 ? ` (+${ips.length - 6} more)` : ''}. Legitimate services almost always use TLS-verified domain names.`,
+          id: 'direct-ip', expected: false
+        });
+        addScore('surface', 'Contacts hardcoded public IP address(es)', sev === 'HIGH' ? 10 : 6);
+      }
+
       // Capability rules: bundler-aware co-location per file first (requires same function,
       // tight proximity, or shared variable/sink before escalating to HIGH/CRITICAL). Distant
       // hits inside a bundled file or pieces split across files are capped as WEAK signals.
@@ -3773,7 +4226,7 @@ async function sendPrompt(text) {
         return out;
       };
       const fileCoLocated = (fileName, rule) => {
-        const src = jsFiles[fileName] || '';
+        const src = scanFiles[fileName] || '';
         const lines = lineCache.get(fileName) || [];
         if (!fileSpanCaches.has(fileName)) fileSpanCaches.set(fileName, new Map());
         if (!fileIdCaches.has(fileName)) fileIdCaches.set(fileName, new Map());
@@ -3832,6 +4285,86 @@ async function sendPrompt(text) {
           capabilities.push({ id: rule.id, title: rule.title, severity: sev, desc: rule.desc, scope, files: gpuFiles, evidence: ['Device / GPU Fingerprinting'], expected: !!purposeNote, purposeNote, crossFile: false, distantInFile: false, weak: false });
           continue;
         }
+        if (rule.id === 'deaddrop') {
+          if (!deadDropEndpoints.size) continue;
+          const entries = [...deadDropEndpoints.values()];
+          const hosts = [...new Set(entries.map(e => e.host))];
+          const files = [...new Set(entries.map(e => e.file))];
+          const hasProxy = declaredPerms.has('proxy') || allIndicators.has('Sets a proxy');
+          const hasDnr = declaredPerms.has('declarativeNetRequest')
+            || declaredPerms.has('declarativeNetRequestWithHostAccess')
+            || declaredPerms.has('declarativeNetRequestFeedback')
+            || allIndicators.has('Remote-updated network rules');
+          const hasDohTxt = entries.some(e => e.dohTxt);
+          const redundantMirrors = hosts.length >= 2;
+          const sev = (redundantMirrors || hasProxy || hasDnr || hasDohTxt) ? 'HIGH' : 'MEDIUM';
+          const reasons = [];
+          if (redundantMirrors) reasons.push(`${hosts.length} redundant mirror hosts (${hosts.join(', ')})`);
+          if (hasDohTxt) reasons.push('DNS-over-HTTPS TXT record lookup');
+          if (hasProxy) reasons.push('paired with proxy control');
+          if (hasDnr) reasons.push('paired with declarativeNetRequest');
+          const scope = reasons.length
+            ? `Dead-drop config resolver: ${reasons.join('; ')}`
+            : (files.length === 1 ? 'In one file' : `In ${files.length} files`);
+          const evidence = entries.map(e => `${e.url} (${e.provider})`);
+          for (const e of entries) {
+            const ep = endpointMap.get(e.url);
+            if (ep) ep.deadDropSeverity = sev;
+          }
+          capabilities.push({ id: rule.id, title: rule.title, severity: sev, desc: rule.desc, scope, files, evidence, expected: false, purposeNote: null, crossFile: false, distantInFile: false, weak: false });
+          scoreOnce('capability:deaddrop', CAP_WEIGHT[sev], 'combination');
+          continue;
+        }
+        if (rule.id === 'dnr_tamper') {
+          if (!dnrTamperIssues.length) continue;
+          const files = [...new Set(dnrTamperIssues.map(i => i.file))];
+          const sev = dnrTamperIssues.some(i => i.severity === 'HIGH') ? 'HIGH' : 'MEDIUM';
+          const evidence = dnrTamperIssues.map(i => `${i.kind}: ${i.evidence.slice(0, 3).join(', ')}`);
+          const scope = files.length === 1 ? `In static ruleset ${files[0]}` : `Across ${files.length} static rulesets`;
+          capabilities.push({ id: rule.id, title: rule.title, severity: sev, desc: rule.desc, scope, files, evidence, expected: false, purposeNote: null, crossFile: false, distantInFile: false, weak: false });
+          scoreOnce('capability:dnr_tamper', CAP_WEIGHT[sev], 'combination');
+          continue;
+        }
+        if (rule.id === 'main_hook') {
+          const mwFiles = [...fileIndicators].filter(([, set]) => set.has('MAIN-world page injection')).map(([f]) => f);
+          const hookFiles = [...fileIndicators].filter(([, set]) => set.has('Hooks page network APIs (fetch/XHR)')).map(([f]) => f);
+          const files = [...new Set([...mwFiles, ...hookFiles])];
+          if (!files.length) continue;
+          const hasHook = hookFiles.length > 0;
+          const hasNet = files.some(f => NET_SINKS.some(n => (fileIndicators.get(f) || new Set()).has(n)));
+          const sev = (hasHook || manifestMainWorldBroad || (mwFiles.length > 0 && hasNet)) ? 'HIGH' : 'MEDIUM';
+          const ev = [];
+          if (mwFiles.length) ev.push('MAIN-world page injection');
+          if (hasHook) ev.push('Hooks page network APIs (fetch/XHR)');
+          const scope = (mwFiles.length && hasHook)
+            ? 'Injects into MAIN world and hooks page fetch/XHR'
+            : hasHook
+              ? 'Monkey-patches page fetch/XHR APIs'
+              : (manifestMainWorldBroad ? 'Runs in page MAIN world on every site' : `In ${files.length} file${files.length === 1 ? '' : 's'}`);
+          const purposeNote = profile && profile.caps[rule.id] ? profile.caps[rule.id] : null;
+          capabilities.push({ id: rule.id, title: rule.title, severity: sev, desc: rule.desc, scope, files, evidence: ev, expected: !!purposeNote, purposeNote, crossFile: false, distantInFile: false, weak: false });
+          const w = CAP_WEIGHT[sev];
+          scoreOnce('capability:main_hook', purposeNote ? Math.round(w * EXPECTED_WEIGHT) : w, purposeNote ? 'combination (expected)' : 'combination');
+          continue;
+        }
+        if (rule.id === 'wallet_drain') {
+          const walletFiles = [...fileIndicators].filter(([, set]) => set.has('Crypto wallet provider hook') || set.has('Seed-phrase / mnemonic harvesting')).map(([f]) => f);
+          if (!walletFiles.length) continue;
+          const ev = [...new Set(walletFiles.flatMap(f => {
+            const s = fileIndicators.get(f);
+            return ['Crypto wallet provider hook', 'Seed-phrase / mnemonic harvesting'].filter(n => s.has(n));
+          }))];
+          const hasNet = walletFiles.some(f => NET_SINKS.some(n => fileIndicators.get(f).has(n)));
+          const purposeNote = profile && profile.caps[rule.id] ? profile.caps[rule.id] : null;
+          const sev = purposeNote ? 'MEDIUM' : (hasNet ? 'CRITICAL' : 'HIGH');
+          const scope = purposeNote
+            ? 'Expected wallet signing/recovery handling'
+            : (hasNet ? 'Alongside network calls in non-wallet extension' : `In ${walletFiles.length} file${walletFiles.length === 1 ? '' : 's'} of a non-wallet extension`);
+          capabilities.push({ id: rule.id, title: rule.title, severity: sev, desc: rule.desc, scope, files: walletFiles, evidence: ev, expected: !!purposeNote, purposeNote, crossFile: false, distantInFile: false, weak: false });
+          const w = CAP_WEIGHT[sev];
+          scoreOnce('capability:wallet_drain', purposeNote ? Math.round(w * EXPECTED_WEIGHT) : w, purposeNote ? 'combination (expected)' : 'combination');
+          continue;
+        }
         const satisfied = (set) => rule.all.every(group => group.some(n => set.has(n)));
         const evidenceIn = (set) => rule.all.flatMap(group => group.filter(n => set.has(n)));
         const sameFile = [...fileIndicators].filter(([, set]) => satisfied(set)).map(([f]) => f);
@@ -3851,7 +4384,7 @@ async function sendPrompt(text) {
           weak = true;
           files = distantFiles;
           evidence = [...new Set(distantFiles.flatMap(f => evidenceIn(fileIndicators.get(f))))];
-          const bundled = distantFiles.some(f => isBundledSource(jsFiles[f] || '', lineCache.get(f) || []));
+          const bundled = distantFiles.some(f => isBundledSource(scanFiles[f] || '', lineCache.get(f) || []));
           scope = bundled
             ? (distantFiles.length === 1 ? 'In one bundled file, in separate functions/modules (weak signal)' : `In ${distantFiles.length} bundled files, in separate functions/modules (weak signal)`)
             : (distantFiles.length === 1 ? 'In one file, far apart without a shared function or variable (weak signal)' : `In ${distantFiles.length} files, far apart without a shared function or variable (weak signal)`);
@@ -3936,7 +4469,7 @@ async function sendPrompt(text) {
         // What the stated purpose doesn't explain: the part "it's designed that way" can't answer
         beyondPurpose: profile ? [
           ...capabilities.filter(c => !c.expected && !c.weak && !c.crossFile).map(c =>
-            c.id === 'telemetry' ? `${c.title} (${c.evidence.slice(0, 4).join(', ')})` : c.title),
+            (c.id === 'telemetry' || c.id === 'deaddrop') ? `${c.title} (${c.evidence.slice(0, 4).join(', ')})` : c.title),
           ...permFindings.filter(p => !p.expected && (p.severity === 'CRITICAL' || p.severity === 'HIGH')).map(p => `${p.permission} permission`)
         ] : [],
         capabilities,
@@ -4103,7 +4636,7 @@ async function sendPrompt(text) {
       document.getElementById('list-endpoints').innerHTML = (report.endpoints.length
         ? report.endpoints.map(ep => `
           <li>
-            <div class="finding-head"><span class="finding-title">${escapeHtml(ep.domain)}</span><span class="row" style="gap: var(--s-1)">${ep.isTracker ? (ep.trackerExpected ? `<span class="tag">${ep.telemetrySdk ? escapeHtml(`${ep.telemetrySdk.name} SDK`) : 'known tracker'}</span>${expectedTag}` : severityBadgeHtml('HIGH', ep.telemetrySdk ? `, ${ep.telemetrySdk.name} (${ep.telemetrySdk.kind === 'feature-flag' ? 'feature-flag / telemetry SDK' : 'telemetry SDK'})` : ', known tracker')) : ''}${ep.platform ? `<span class="tag">other platform</span>` : ''}${ep.decoded ? `<span class="tag">hidden in Base64</span>` : ''}</span></div>
+            <div class="finding-head"><span class="finding-title">${escapeHtml(ep.domain)}</span><span class="row" style="gap: var(--s-1)">${ep.isTracker ? (ep.trackerExpected ? `<span class="tag">${ep.telemetrySdk ? escapeHtml(`${ep.telemetrySdk.name} SDK`) : 'known tracker'}</span>${expectedTag}` : severityBadgeHtml('HIGH', ep.telemetrySdk ? `, ${ep.telemetrySdk.name} (${ep.telemetrySdk.kind === 'feature-flag' ? 'feature-flag / telemetry SDK' : 'telemetry SDK'})` : ', known tracker')) : ''}${ep.deadDrop ? severityBadgeHtml(ep.deadDropSeverity || 'MEDIUM', `, dead-drop config (${escapeHtml(ep.deadDrop)})`) : ''}${ep.directIp ? severityBadgeHtml('MEDIUM', ', direct IP') : ''}${ep.platform ? `<span class="tag">other platform</span>` : ''}${ep.decoded ? `<span class="tag">hidden in code</span>` : ''}</span></div>
             <div class="where">${escapeHtml(ep.url)}</div>
             <div class="caption">Found in ${escapeHtml(ep.file)}</div>
           </li>`).join('')
@@ -4231,7 +4764,7 @@ async function sendPrompt(text) {
       { id: 'typing', label: 'what you type',
         claims: [negClaim('read|collect|record|log|capture|access|store|monitor|track|see',
           "keystrokes?|what\\s+you\\s+type|typed\\s+(?:text|input)|passwords?|form\\s+(?:data|fields|inputs?)|(?:your\\s+)?input|messages?\\s+you\\s+write")],
-        evidence: (r) => [...capEvidence(r, ['input']), ...findingEvidence(r, ['Keystroke listener', 'Password field access', 'Form submit interception', 'Clipboard read'], { pageOnly: true })] },
+        evidence: (r) => [...capEvidence(r, ['input', 'wallet_drain']), ...findingEvidence(r, ['Keystroke listener', 'Password field access', 'Form submit interception', 'Clipboard read', 'Seed-phrase / mnemonic harvesting'], { pageOnly: true })] },
       { id: 'cookies', label: 'cookies',
         claims: [negClaim('read|collect|access|use|store|share|sell|transmit|send', 'cookies')],
         evidence: (r) => [...capEvidence(r, ['session']), ...permEvidence(r, ['cookies']), ...findingEvidence(r, ['cookies.getAll', 'cookies.get', 'document.cookie read'])] },
@@ -4248,7 +4781,7 @@ async function sendPrompt(text) {
           ...findingEvidence(r, ['navigator.sendBeacon', 'Session replay recorder', 'Device / GPU Fingerprinting', 'Fingerprinting API', 'Uninstall tracking URL'])] },
       { id: 'local', label: 'data staying on your device',
         claims: [/\b(?:never\s+leaves?|stays?\s+(?:on|in)\s+your\s+(?:device|browser|computer)|(?:stored|processed|kept)\s+(?:only\s+)?(?:locally|on\s+your\s+(?:device|computer))|works\s+(?:fully\s+|completely\s+)?offline|nothing\s+is\s+(?:ever\s+)?(?:sent|uploaded|transmitted)|no\s+data\s+(?:is\s+)?(?:ever\s+)?(?:sent|uploaded|transmitted|leaves))/i],
-        evidence: (r) => [...networkEvidence(r), ...capEvidence(r, ['input', 'session', 'activity', 'harvest', 'screen', 'panel', 'telemetry'])] },
+        evidence: (r) => [...networkEvidence(r), ...capEvidence(r, ['input', 'session', 'activity', 'harvest', 'screen', 'panel', 'telemetry', 'deaddrop', 'dnr_tamper', 'main_hook', 'wallet_drain'])] },
       { id: 'personal', label: 'personal data',
         claims: [negClaim('collect|gather|store|transmit|send|share|sell|upload|harvest|record',
           "(?:any\\s+)?(?:personal(?:ly\\s+identifiable)?|private|user|your)\\s+(?:data|information|info)|any\\s+(?:data|information)|data\\s+about\\s+you")],
@@ -4650,7 +5183,7 @@ async function sendPrompt(text) {
           ...r.attackSurface.map(s => `- **[${s.severity}]**${s.expected ? ' **[EXPECTED]**' : ''} ${s.title}: ${s.detail}`),
           ``,
           `## Extracted Endpoints (${r.endpoints.length})`,
-          ...r.endpoints.map(e => `- ${e.telemetrySdk ? `**[${e.telemetrySdk.kind === 'feature-flag' ? 'FEATURE-FLAG / TELEMETRY SDK' : 'TELEMETRY SDK'}: ${e.telemetrySdk.name}]** ` : e.isTracker ? '**[TRACKER]** ' : ''}${e.platform ? '**[OTHER PLATFORM]** ' : ''}${e.decoded ? '**[HIDDEN IN BASE64]** ' : ''}${mdCode(e.url)} (${e.file})`),
+          ...r.endpoints.map(e => `- ${e.telemetrySdk ? `**[${e.telemetrySdk.kind === 'feature-flag' ? 'FEATURE-FLAG / TELEMETRY SDK' : 'TELEMETRY SDK'}: ${e.telemetrySdk.name}]** ` : e.isTracker ? '**[TRACKER]** ' : ''}${e.deadDrop ? `**[DEAD-DROP CONFIG: ${e.deadDrop}]** ` : ''}${e.directIp ? '**[DIRECT IP]** ' : ''}${e.platform ? '**[OTHER PLATFORM]** ' : ''}${e.decoded ? '**[HIDDEN IN CODE]** ' : ''}${mdCode(e.url)} (${e.file})`),
           ``,
           `## Code Findings (${r.codeFindings.length})`,
           ...r.codeFindings.map(c => [
