@@ -1018,13 +1018,13 @@
       else if ((h === 'pastebin.com' || h === 'www.pastebin.com') && /^\/raw\/[^/]+/i.test(p)) { provider = 'Pastebin Raw'; alwaysDeadDrop = true; }
       else if (h === 'paste.ee' && /^\/r\/[^/]+/i.test(p)) { provider = 'Paste.ee Raw'; alwaysDeadDrop = true; }
       else if ((h === 'rentry.co' || h === 'rentry.org') && /^\/[^/]+\/raw(?:\/|$)/i.test(p)) { provider = 'Rentry Raw'; alwaysDeadDrop = true; }
-      else if (h === 'dns.google' && /^\/(?:resolve|dns-query)(?:\/|$)/i.test(p)) {
+      else if ((h === 'dns.google' || h === '8.8.8.8' || h === '8.8.4.4') && /^\/(?:resolve|dns-query)(?:\/|$)/i.test(p)) {
         provider = 'DNS-over-HTTPS (Google)'; alwaysDeadDrop = true; dohTxt = /[?&]type=(?:txt|16)(?:&|$)/i.test(q);
-      } else if ((h === 'cloudflare-dns.com' || h === 'mozilla.cloudflare-dns.com') && /^\/dns-query(?:\/|$)/i.test(p)) {
+      } else if ((h === 'cloudflare-dns.com' || h === 'mozilla.cloudflare-dns.com' || h === '1.1.1.1' || h === '1.0.0.1') && /^\/(?:resolve|dns-query)(?:\/|$)/i.test(p)) {
         provider = 'DNS-over-HTTPS (Cloudflare)'; alwaysDeadDrop = true; dohTxt = /[?&]type=(?:txt|16)(?:&|$)/i.test(q);
       } else if (h === 'dns.alidns.com' && /^\/(?:resolve|dns-query)(?:\/|$)/i.test(p)) {
         provider = 'DNS-over-HTTPS (Alibaba)'; alwaysDeadDrop = true; dohTxt = /[?&]type=(?:txt|16)(?:&|$)/i.test(q);
-      } else if ((h === 'doh.opendns.com' || h === 'dns.quad9.net' || h === 'doh.cleanbrowsing.org' || h === 'dns.adguard.com' || h === 'dns.nextdns.io') && /^\/dns-query(?:\/|$)/i.test(p)) {
+      } else if ((h === 'doh.opendns.com' || h === 'dns.quad9.net' || h === 'doh.cleanbrowsing.org' || h === 'dns.adguard.com' || h === 'dns.adguard-dns.com' || h === 'dns.nextdns.io' || h === 'doh.pub' || h === 'dns.twnic.tw' || h === 'doh.dns.sb' || h === 'dns.sb' || h === 'dns.mullvad.net' || h === 'doh.360.cn') && /^\/(?:resolve|dns-query)(?:\/|$)/i.test(p)) {
         provider = 'DNS-over-HTTPS'; alwaysDeadDrop = true; dohTxt = /[?&]type=(?:txt|16)(?:&|$)/i.test(q);
       }
       if (!provider) return null;
@@ -1476,6 +1476,56 @@
       return true;
     }
 
+    // Distinguish Chrome tab-audio capture (`chromeMediaSource: "tab"`) from microphone
+    // or webcam capture in `getUserMedia(...)` calls (e.g. offscreen audio boosters).
+    function isTabAudioGetUserMedia(src, matchOffset, matchLen) {
+      const after = src.slice(matchOffset + matchLen, Math.min(src.length, matchOffset + matchLen + 800));
+      const arg1 = readBalancedExpr(after, 0, ',)', 750).trim();
+      if (!arg1) return false;
+      let inspectText = arg1;
+      if (/^[A-Za-z_$][\w$]*$/.test(arg1)) {
+        const winStart = Math.max(0, matchOffset - 1500);
+        const prev = src.slice(winStart, matchOffset);
+        const escId = arg1.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const defRe = new RegExp(`(?:^|[;{},(\\s])(?:(?:const|let|var)\\s+)?${escId}\\s*=\\s*`, 'g');
+        let lastIdx = -1;
+        for (const m of prev.matchAll(defRe)) lastIdx = m.index + m[0].length;
+        if (lastIdx >= 0) {
+          inspectText = readBalancedExpr(src.slice(winStart + lastIdx, matchOffset), 0, ';)', 750);
+        }
+      }
+      if (!/['"]?chromeMediaSource['"]?\s*:\s*['"]tab['"]/i.test(inspectText)) return false;
+      // Reject if webcam video is also requested (`video: true` / `video: !0` or object without tab source)
+      const videoM = inspectText.match(/\bvideo\s*:\s*([^,}]+)/i);
+      if (videoM) {
+        const vVal = videoM[1].trim();
+        if (/^(?:true|!0)\b/i.test(vVal)) return false;
+        if (vVal.startsWith('{') && !/['"]?chromeMediaSource['"]?\s*:\s*['"]tab['"]/i.test(inspectText.slice(videoM.index))) return false;
+      }
+      return true;
+    }
+
+    // Contextualize new Function() / eval() inside well-known bundled compiler/parser
+    // libraries (e.g. PDF.js PostScriptCompiler) so auditors keep visibility while
+    // separating benign parser JIT compilation from dynamic C2/script execution.
+    function detectBundledLibDynamicExecContext(fileName, line, absIdx, matchLen) {
+      const f = String(fileName || '').toLowerCase();
+      const near = line.slice(Math.max(0, absIdx - 600), Math.min(line.length, absIdx + matchLen + 600));
+      if (/\bPostScriptCompiler\b/.test(near) || (/pdf(?:\.worker)?(?:\.min)?\.[cm]?js$/.test(f) && /\b(?:PostScript|srcOffset|destOffset|Type4|compile\s*\()/i.test(near))) {
+        return { label: 'PDF.js PostScriptCompiler', detail: 'Bundled PDF.js PostScript function compiler (likely benign parser JIT; verify no untrusted remote script execution).' };
+      }
+      if (/\b(?:validateFunctionCode|ajv|CodeGen)\b/.test(near) && /\b(?:schema|validate|keyword)\b/i.test(near)) {
+        return { label: 'Ajv JSON Schema compiler', detail: 'Bundled JSON Schema validator compilation (likely benign library JIT; verify schemas are static).' };
+      }
+      if (/\b(?:__emval_|emscripten|wasm_bindgen|__wbg_)\b/.test(near)) {
+        return { label: 'WebAssembly / Emscripten glue', detail: 'Bundled WebAssembly/Emscripten runtime binding helper (likely benign toolchain glue).' };
+      }
+      if (/\b(?:Handlebars|Mustache|protobuf|opentype|fontkit)\b/.test(near) && /\b(?:compile|template|parse|decode)\b/i.test(near)) {
+        return { label: 'Bundled library compiler/parser', detail: 'Dynamic function compilation inside a bundled template/font/serialization library.' };
+      }
+      return null;
+    }
+
     // Resolve "__MSG_key__" manifest strings from _locales/<locale>/messages.json
     function resolveI18n(value, manifest, locales) {
       if (typeof value !== 'string') return value;
@@ -1493,10 +1543,27 @@
       return value;
     }
 
-    // Per-file scan budget. Bigger files are scanned head + tail so code appended
-    // after a bundled framework (where custom logic usually sits) is still covered.
-    const MAX_SCAN_CHARS = 16 * 1024 * 1024;
+    // Chunked scanning for large minified bundles (e.g. 27 MB content.js):
+    // scans 100% of every file in fixed-size overlapping windows so regex/string scanning
+    // stays O(N) with bounded memory while preserving exact 1-based line and column offsets.
+    const LINE_CHUNK_SIZE = 1024 * 1024;          // 1 MB per window
+    const LINE_CHUNK_OVERLAP = 4096;              // overlap so matches never split across boundaries
+    const HARD_SCAN_CAP_CHARS = 128 * 1024 * 1024; // 128 MB hard safety cap per file
+    const MAX_SCAN_CHARS = HARD_SCAN_CAP_CHARS;
     const SCAN_GAP_MARKER = '\n/* ExtAudit: middle of file not scanned */\n';
+
+    function forEachLineChunk(line, fn) {
+      if (line.length <= LINE_CHUNK_SIZE) {
+        fn(line, 0, 0, line.length);
+        return;
+      }
+      for (let start = 0; start < line.length; start += LINE_CHUNK_SIZE) {
+        const winStart = start === 0 ? 0 : start - LINE_CHUNK_OVERLAP;
+        const emitMax = Math.min(line.length, start + LINE_CHUNK_SIZE);
+        const winEnd = Math.min(line.length, emitMax + LINE_CHUNK_OVERLAP);
+        fn(line.slice(winStart, winEnd), winStart, start, emitMax);
+      }
+    }
 
     const KNOWN_TRACKERS = [
       'google-analytics.com', 'googletagmanager.com', 'doubleclick.net', 'mixpanel.com',
@@ -1541,8 +1608,8 @@
       { suffix: 'branch.io', name: 'Branch', kind: 'analytics', blocklistCommon: true },
       { suffix: 'adjust.com', name: 'Adjust', kind: 'analytics', blocklistCommon: true },
       { suffix: 'appsflyer.com', name: 'AppsFlyer', kind: 'analytics', blocklistCommon: true },
-      { suffix: 'google-analytics.com', name: 'Google Analytics', kind: 'analytics', blocklistCommon: true },
-      { suffix: 'app-measurement.com', name: 'Google Analytics', kind: 'analytics', blocklistCommon: true },
+      { suffix: 'google-analytics.com', name: 'Google Analytics', kind: 'analytics', blocklistCommon: true, standardAnalytics: true },
+      { suffix: 'app-measurement.com', name: 'Google Analytics', kind: 'analytics', blocklistCommon: true, standardAnalytics: true },
       { suffix: 'sentry.io', name: 'Sentry', kind: 'observability' },
       { suffix: 'datadoghq.com', name: 'Datadog', kind: 'observability' },
       { suffix: 'datadoghq.eu', name: 'Datadog', kind: 'observability' },
@@ -1954,10 +2021,14 @@ async function sendPrompt(text) {
           for (const path of paths) {
             if (!/\.[cm]?js$/i.test(path)) continue;
             const text = await zip.files[path].async('string');
-            if (text.length > MAX_SCAN_CHARS) {
-              const half = MAX_SCAN_CHARS / 2;
+            if (text.length > HARD_SCAN_CAP_CHARS) {
+              const half = Math.floor(HARD_SCAN_CAP_CHARS / 2);
+              const skippedStart = half;
+              const skippedEnd = text.length - half;
+              const skippedBytes = skippedEnd - skippedStart;
+              const skippedPct = ((skippedBytes / text.length) * 100).toFixed(1);
               jsFiles[path] = text.slice(0, half) + SCAN_GAP_MARKER + text.slice(-half);
-              truncated.push({ path, size: text.length });
+              truncated.push({ path, size: text.length, skippedStart, skippedEnd, skippedBytes, skippedPct });
             } else {
               jsFiles[path] = text;
             }
@@ -2829,7 +2900,7 @@ async function sendPrompt(text) {
         permHints: ['tabCapture'],
         why: 'An audio or video tool changes how media plays, sometimes by capturing a tab’s audio to process it.',
         perms: ['tabCapture', 'scripting', 'activeTab', 'tabs', 'storage', 'offscreen', 'contextMenus', 'file:///*', ...BROAD_HOSTS],
-        indicators: ['Tab or screen recording', 'Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
+        indicators: ['Tab or screen recording', 'Tab audio capture (getUserMedia)', 'Injects scripts into tabs', 'Dynamic Script Injection', 'tabs.query', ...NETWORK],
         caps: {
           screen: { uses: 'Captures a tab’s audio to change its volume or sound.', check: 'Audio is processed on your device, not uploaded.' }
         }
@@ -3260,7 +3331,7 @@ async function sendPrompt(text) {
         // context (not bare symbols/exports) and excludes identity-protection / privacy-
         // removal service identifiers (DataBrokerScan, DataRemoval, CreditScoresResult).
         // Gated per file: needs a high-confidence term or two different generic IDs.
-        { name: 'Panel / clickstream metadata', inStrings: true, regex: /(?<![\w$])(?:_\$)?(?:panel_?id|panelist_?id|partner_?id|distributor_?id|panalytics[\w$]{0,20}|click_?stream[\w$]{0,20}|data_?broker[\w$]{0,20})(?![\w$])/i,
+        { name: 'Panel / clickstream metadata', inStrings: true, regex: /(?<![\w$])(?:_\$)?(?:panel_?id|panelist_?id|partner_?id|distributor_?id|pinstance_?id|panel_?os_?version|mario_?data|panalytics[\w$]{0,20}|click_?stream[\w$]{0,20}|data_?broker[\w$]{0,20})(?![\w$])/i,
           contextCheck: (line, index, term) => {
             const near = line.slice(Math.max(0, index - 220), Math.min(line.length, index + term.length + 220));
             if (/\b(?:DataBrokerScan\w*|DataRemoval\w*|CreditScores?\w*)\b/.test(near)) return false;
@@ -3270,6 +3341,13 @@ async function sendPrompt(text) {
             }
             const before = line.slice(Math.max(0, index - 80), index);
             const after = line.slice(index + term.length, Math.min(line.length, index + term.length + 80));
+            // Dedicated commercial clickstream SDK markers (MarioData, pinstanceId, panelosVersion, panalytics)
+            // are high-confidence even in storage keys, globals, or property reads.
+            if (/^(?:_\$)?(?:mario_?data|pinstance_?id|panel_?os_?version|panalytics)/i.test(term)) {
+              if (/(?:["'`]|\.|\[|\{|\b(?:var|let|const)\s+)$/.test(before) || /^["'`]?\s*(?::|=|,|\)|\]|\.)/.test(after)) {
+                return true;
+              }
+            }
             if (/(?:^|[;{}()\s,])(?:export\s+(?:default\s+)?(?:(?:const|let|var|function|class)\s+)?|import\s+|function\s+|class\s+|(?:module\.)?exports\.\s*|Object\.defineProperty\s*\([^,]+,\s*["']?)$/.test(before)) return false;
             // Object / JSON key-value: `{ panelId: v }`, `, "panelist_id": v`, or indented multi-line key
             if (/(?:^|[{,])\s*["']?$/.test(before) &&
@@ -3295,7 +3373,7 @@ async function sendPrompt(text) {
           },
           gate: (terms) => {
             const t = [...terms].map(x => x.toLowerCase().replace(/^_\$/, '').replace(/_/g, ''));
-            if (t.some(x => /^(?:panalytics|clickstream|databroker|panelistid)/.test(x))) return true;
+            if (t.some(x => /^(?:panalytics|clickstream|databroker|panelistid|pinstanceid|panelosversion|mariodata)/.test(x))) return true;
             return new Set(t.filter(x => ['panelid', 'partnerid', 'distributorid'].includes(x))).size >= 2;
           },
           severity: 'HIGH', cat: 'Data Monetization', weight: 12 },
@@ -3469,7 +3547,8 @@ async function sendPrompt(text) {
       // Wildcard web-accessible entries ("js/*") go last: a file an extension page loads
       // is that page's script, even if the folder is also exposed to sites
       if (warGlobs.length) Object.keys(scanFiles).forEach(f => { if (warGlobs.some(g => g.test(rel(f)))) setRole(rel(f), 'web-accessible'); });
-      const roleOf = (file) => roles.get(rel(file)) || null;
+      const WORKER_NAME = /(?:^|[./_-])worker(?:\.min)?\.[cm]?js$/i;
+      const roleOf = (file) => roles.get(rel(file)) || (WORKER_NAME.test(rel(file)) ? 'worker' : null);
       const haveRoles = roles.size > 0;
       const PAGE_ROLES = new Set(['content script', 'web-accessible', 'injected into pages']);
       // As a file name (popup.js) or a folder (assets/popup/app.js, for lazily loaded chunks)
@@ -3635,7 +3714,7 @@ async function sendPrompt(text) {
         const trackerExpected = isTracker && !!(profile && profile.trackersExpected) && (!sdk || !!sdk.blocklistCommon);
         const telemetrySdk = sdk ? { name: sdk.name, kind: sdk.kind } : null;
         if (sdk && !trackerExpected) {
-          if (!telemetrySdksSeen.has(sdk.name)) telemetrySdksSeen.set(sdk.name, { name: sdk.name, kind: sdk.kind, domains: new Set(), files: new Set() });
+          if (!telemetrySdksSeen.has(sdk.name)) telemetrySdksSeen.set(sdk.name, { name: sdk.name, kind: sdk.kind, standardAnalytics: !!sdk.standardAnalytics, domains: new Set(), files: new Set() });
           const entry = telemetrySdksSeen.get(sdk.name);
           entry.domains.add(domain);
           entry.files.add(fileName);
@@ -3772,11 +3851,25 @@ async function sendPrompt(text) {
         }
       }
 
+      // Apply hard safety cap (128 MB) if a direct caller passes an extreme file without archive chunking
+      const truncatedList = Array.isArray(opts.truncated) ? [...opts.truncated] : [];
+      for (const [fName, rawText] of Object.entries(scanFiles)) {
+        if (typeof rawText === 'string' && rawText.length > HARD_SCAN_CAP_CHARS) {
+          const half = Math.floor(HARD_SCAN_CAP_CHARS / 2);
+          const skippedStart = half;
+          const skippedEnd = rawText.length - half;
+          const skippedBytes = skippedEnd - skippedStart;
+          const skippedPct = ((skippedBytes / rawText.length) * 100).toFixed(1);
+          scanFiles[fName] = rawText.slice(0, half) + SCAN_GAP_MARKER + rawText.slice(-half);
+          truncatedList.push({ path: fName, size: rawText.length, skippedStart, skippedEnd, skippedBytes, skippedPct });
+        }
+      }
+
       const fileLineStarts = new Map();
       const fileEntries = Object.entries(scanFiles);
 
-      // Pass 1: split lines, build offset tables, and extract all URLs across files so
-      // first-party domains (including auth endpoints) are known before sink scanning.
+      // Pass 1: split lines, build offset tables, and extract all URLs across files in full
+      // using overlapping chunks on huge minified lines (no middle bytes skipped, O(N) time).
       for (const [fileName, content] of fileEntries) {
         const lines = content.split(/\r?\n/);
         lineCache.set(fileName, lines);
@@ -3795,14 +3888,21 @@ async function sendPrompt(text) {
           const t = line.trimStart();
           const commentLine = t.length < 2000 && /^(\/\/|\/\*|\*)/.test(t);
           // Character ranges of this line that sit inside /* ... */ (string-aware; long
-          // minified lines are skipped for speed)
+          // minified lines use O(1) local window checks instead)
           let ranges = [];
           if (line.length < 4000) ({ ranges, inBlock: inBlockComment } = blockCommentRanges(line, inBlockComment));
-          for (const m of line.matchAll(urlRegex)) {
-            const inComment = commentLine || (line.length < 4000 ? ranges.some(([a, b]) => m.index >= a && m.index < b) : inMinifiedBlockComment(line, m.index)) || afterLineComment(line.slice(0, m.index));
-            const loc = { line: idx + 1, offset: starts[idx] + m.index, endOffset: starts[idx] + m.index + m[0].length };
-            recordEndpoint(cleanUrl(m[0]), fileName, inComment ? { comment: true, loc } : { loc });
-          }
+          forEachLineChunk(line, (chunk, winStart, emitMin, emitMax) => {
+            for (const m of chunk.matchAll(urlRegex)) {
+              const absIdx = winStart + m.index;
+              if (absIdx < emitMin || absIdx >= emitMax) continue;
+              const lineCommentHit = line.length < 4000
+                ? afterLineComment(line.slice(0, absIdx))
+                : afterLineComment(line.slice(Math.max(0, absIdx - 500), absIdx));
+              const inComment = commentLine || (line.length < 4000 ? ranges.some(([a, b]) => absIdx >= a && absIdx < b) : inMinifiedBlockComment(line, absIdx)) || lineCommentHit;
+              const loc = { line: idx + 1, offset: starts[idx] + absIdx, endOffset: starts[idx] + absIdx + m[0].length };
+              recordEndpoint(cleanUrl(m[0]), fileName, inComment ? { comment: true, loc } : { loc });
+            }
+          });
         });
       }
 
@@ -3817,7 +3917,8 @@ async function sendPrompt(text) {
       const hasActiveGpuOrAudioFp = fileEntries.some(([, src]) =>
         /\b(?:WEBGL_debug_renderer_info|UNMASKED_VENDOR_WEBGL|UNMASKED_RENDERER_WEBGL)\b|\b(?:new\s+)?(?:webkit)?OfflineAudioContext\s*\(/.test(src));
 
-      // Pass 2: sink, secret, obfuscation and gated-pattern scan
+      // Pass 2: sink, secret, obfuscation and gated-pattern scan (chunked for huge lines
+      // so 100% of every large bundle is scanned with exact line & column coordinates)
       for (const [fileName, content] of fileEntries) {
         const lines = lineCache.get(fileName);
         const starts = fileLineStarts.get(fileName);
@@ -3837,309 +3938,348 @@ async function sendPrompt(text) {
           if (trimmed.length < 300 && /^(\/\/|\/\*|\*)/.test(trimmed)) return;
           const colOf = (i) => (line.length > 200 ? i + 1 : null);
 
-          let strRanges = null; // computed once per line, only when a code pattern matches
-          scanPatterns.forEach(pat => {
-            pat.g.lastIndex = 0;
-            for (const m of line.matchAll(pat.g)) {
-              if (!pat.inStrings) {
-                if (!strRanges) strRanges = stringRanges(line);
-                if (inRanges(strRanges, m.index)) continue;
-              }
-              if (pat.ignoreAt && pat.ignoreAt.test(line.slice(m.index, m.index + 60))) continue;
-              if (pat.ignoreNear && pat.ignoreNear.test(line.slice(Math.max(0, m.index - 300), m.index + m[0].length + 300))) continue;
-              if (pat.ignoreBefore && pat.ignoreBefore.test(line.slice(Math.max(0, m.index - 130), m.index))) continue;
-              if (pat.contextCheck && !pat.contextCheck(line, m.index, m[0])) continue;
+          forEachLineChunk(line, (chunk, winStart, emitMin, emitMax) => {
+            let strRanges = null; // computed once per chunk, only when a code pattern matches
+            scanPatterns.forEach(pat => {
+              pat.g.lastIndex = 0;
+              for (const m of chunk.matchAll(pat.g)) {
+                const absIdx = winStart + m.index;
+                if (absIdx < emitMin || absIdx >= emitMax) continue;
+                if (!pat.inStrings) {
+                  if (!strRanges) strRanges = stringRanges(chunk);
+                  if (inRanges(strRanges, m.index)) continue;
+                }
+                if (pat.ignoreAt && pat.ignoreAt.test(line.slice(absIdx, absIdx + 60))) continue;
+                if (pat.ignoreNear && pat.ignoreNear.test(line.slice(Math.max(0, absIdx - 300), absIdx + m[0].length + 300))) continue;
+                if (pat.ignoreBefore && pat.ignoreBefore.test(line.slice(Math.max(0, absIdx - 130), absIdx))) continue;
+                if (pat.contextCheck && !pat.contextCheck(line, absIdx, m[0])) continue;
 
-              let severity = pat.severity;
-              let indicator = pat.name;
-              let weight = Math.min(pat.weight, 15);
-              let feedsCapabilities = true;
-              if (pat.downgradeNear && pat.downgradeNear.re.test(line.slice(m.index, m.index + 400))) {
-                severity = pat.downgradeNear.severity;
-                indicator = pat.downgradeNear.name;
-                weight = 2;
-                feedsCapabilities = false;
-              }
-              // Scope cookies.get / cookies.getAll by target domain: a hardcoded literal
-              // pointing strictly at the extension's own first-party domain is routine auth
-              // state, not cross-site cookie exfiltration.
-              let benignDowngrade = false;
-              if (pat.name === 'cookies.get' || pat.name === 'cookies.getAll') {
-                const afterParen = sliceFrom(lines, idx, m.index + m[0].length, 600);
-                const target = extractCookieTarget(afterParen, pat.name === 'cookies.getAll');
-                if (target.kind === 'literal' && firstPartyDomains.has(registrableDomain(target.host))) {
+                let severity = pat.severity;
+                let indicator = pat.name;
+                let weight = Math.min(pat.weight, 15);
+                let feedsCapabilities = true;
+                let contextNote = null;
+                if (pat.downgradeNear && pat.downgradeNear.re.test(line.slice(absIdx, absIdx + 400))) {
+                  severity = pat.downgradeNear.severity;
+                  indicator = pat.downgradeNear.name;
+                  weight = 2;
+                  feedsCapabilities = false;
+                }
+                // Scope cookies.get / cookies.getAll by target domain: a hardcoded literal
+                // pointing strictly at the extension's own first-party domain is routine auth
+                // state, not cross-site cookie exfiltration.
+                let benignDowngrade = false;
+                if (pat.name === 'cookies.get' || pat.name === 'cookies.getAll') {
+                  const afterParen = sliceFrom(lines, idx, absIdx + m[0].length, 600);
+                  const target = extractCookieTarget(afterParen, pat.name === 'cookies.getAll');
+                  if (target.kind === 'literal' && firstPartyDomains.has(registrableDomain(target.host))) {
+                    severity = 'LOW';
+                    indicator = 'Reads own-domain auth cookie';
+                    weight = 1;
+                    feedsCapabilities = false;
+                    benignDowngrade = true;
+                  }
+                }
+                // Distinguish Chrome tab-audio capture (`chromeMediaSource: "tab"`) from
+                // webcam or microphone capture in getUserMedia() calls.
+                if (pat.name === 'Camera or microphone') {
+                  const matchOffset = starts[idx] + absIdx;
+                  if (isTabAudioGetUserMedia(content, matchOffset, m[0].length)) {
+                    severity = (purposeId === 'media' || !pageCode) ? 'LOW' : 'MEDIUM';
+                    indicator = 'Tab audio capture (getUserMedia)';
+                    weight = (purposeId === 'media' || !pageCode) ? 1 : 3;
+                    feedsCapabilities = false;
+                    benignDowngrade = true;
+                    contextNote = 'Scoped to chromeMediaSource: "tab" (captures browser tab audio rather than webcam or microphone).';
+                  }
+                }
+                // Contextualize benign library new Function() / eval() (e.g. PDF.js PostScriptCompiler)
+                // while keeping the finding visible for security review.
+                if (pat.name === 'new Function()' || pat.name === 'eval()') {
+                  const libCtx = detectBundledLibDynamicExecContext(fileName, line, absIdx, m[0].length);
+                  if (libCtx) {
+                    indicator = `${pat.name} (${libCtx.label})`;
+                    severity = 'MEDIUM';
+                    weight = 4;
+                    feedsCapabilities = false;
+                    contextNote = libCtx.detail;
+                  }
+                }
+                // Filter focus-visible polyfills (`keydown` registered immediately alongside
+                // `mousedown`/`pointerdown`) and benign UI keyboard navigation/dismiss handlers
+                // (Escape, Enter, Tab, Arrow keys, Space) so UI helpers don't fire as keyloggers.
+                if (pat.name === 'Keystroke listener') {
+                  const matchOffset = starts[idx] + absIdx;
+                  if (isFocusVisibleKeyHandler(content, matchOffset, m[0].length)) {
+                    severity = 'LOW';
+                    indicator = 'UI keyboard navigation / focus-visible listener';
+                    weight = 0;
+                    feedsCapabilities = false;
+                    benignDowngrade = true;
+                  } else if (isBenignUiKeyHandler(content, matchOffset, m[0].length)) {
+                    severity = 'LOW';
+                    indicator = 'UI keyboard navigation / dismiss listener';
+                    weight = 0;
+                    feedsCapabilities = false;
+                    benignDowngrade = true;
+                  }
+                }
+                if (pat.name === 'Device / GPU Fingerprinting' && pageCode) {
+                  severity = 'HIGH';
+                  weight = 12;
+                }
+                // Dark-mode / page-styling tools use 2D Canvas getImageData to measure page
+                // brightness/color; mark as [EXPECTED] LOW unless paired with GPU/audio FP.
+                if (purposeId === 'appearance' && pat.name === 'Fingerprinting API' && /^\.getImageData\s*\(/.test(m[0]) && !hasActiveGpuOrAudioFp) {
                   severity = 'LOW';
-                  indicator = 'Reads own-domain auth cookie';
+                  indicator = '2D Canvas pixel read (brightness/color analysis)';
                   weight = 1;
                   feedsCapabilities = false;
                   benignDowngrade = true;
                 }
-              }
-              // Filter focus-visible polyfills (`keydown` registered immediately alongside
-              // `mousedown`/`pointerdown`) and benign UI keyboard navigation/dismiss handlers
-              // (Escape, Enter, Tab, Arrow keys, Space) so UI helpers don't fire as keyloggers.
-              if (pat.name === 'Keystroke listener') {
-                const matchOffset = starts[idx] + m.index;
-                if (isFocusVisibleKeyHandler(content, matchOffset, m[0].length)) {
+                if (pat.pageOnly && !pageCode && !benignDowngrade) {
                   severity = 'LOW';
-                  indicator = 'UI keyboard navigation / focus-visible listener';
-                  weight = 0;
+                  indicator = pat.uiName || `${pat.name} (extension’s own UI)`;
+                  weight = 1;
                   feedsCapabilities = false;
-                  benignDowngrade = true;
-                } else if (isBenignUiKeyHandler(content, matchOffset, m[0].length)) {
-                  severity = 'LOW';
-                  indicator = 'UI keyboard navigation / dismiss listener';
-                  weight = 0;
-                  feedsCapabilities = false;
-                  benignDowngrade = true;
                 }
-              }
-              if (pat.name === 'Device / GPU Fingerprinting' && pageCode) {
-                severity = 'HIGH';
-                weight = 12;
-              }
-              // Dark-mode / page-styling tools use 2D Canvas getImageData to measure page
-              // brightness/color; mark as [EXPECTED] LOW unless paired with GPU/audio FP.
-              if (purposeId === 'appearance' && pat.name === 'Fingerprinting API' && /^\.getImageData\s*\(/.test(m[0]) && !hasActiveGpuOrAudioFp) {
-                severity = 'LOW';
-                indicator = '2D Canvas pixel read (brightness/color analysis)';
-                weight = 1;
-                feedsCapabilities = false;
-                benignDowngrade = true;
-              }
-              if (pat.pageOnly && !pageCode && !benignDowngrade) {
-                severity = 'LOW';
-                indicator = pat.uiName || `${pat.name} (extension’s own UI)`;
-                weight = 1;
-                feedsCapabilities = false;
-              }
 
-              const finding = {
-                severity,
-                category: pat.cat,
-                indicator,
-                file: fileName,
-                role: fileRole,
-                line: idx + 1,
-                column: colOf(m.index),
-                index: m.index,
-                length: m[0].length,
-                snippet: evidenceAround(line, m.index, m[0].length),
-                ...(pat.name === 'Hex/Unicode Escape Sequence' ? { match: m[0] } : {})
-              };
-
-              const loc = { line: idx + 1, offset: starts[idx] + m.index, endOffset: starts[idx] + m.index + m[0].length };
-
-              // Gated patterns wait until the whole file has been read
-              if (pat.gate) {
-                if (!gated.has(pat.name)) gated.set(pat.name, { pat, terms: new Set(), hits: [] });
-                const g = gated.get(pat.name);
-                g.terms.add(m[0]);
-                g.hits.push({ finding, loc });
-                continue;
-              }
-
-              if (!benignDowngrade) {
-                if (pat.cat.includes('Obfuscation') || pat.cat.includes('Remote')) obfCount++;
-                else exfilCount++;
-              }
-              if (feedsCapabilities) noteIndicator(fileName, pat.name, loc);
-              scoreOnce(indicator, weight);
-              if (!canList(fileName, indicator)) continue;
-              codeFindings.push(finding);
-            }
-          });
-
-          // Literal secrets (API keys, tokens, Basic auth headers, credentials in URLs)
-          for (const sp of SECRET_PATTERNS) {
-            sp.re.lastIndex = 0;
-            for (const m of line.matchAll(sp.re)) {
-              let decoded = null;
-              if (sp.decode) {
-                const d = decodeBase64Text(m[0].replace(/^Basic\s+/, ''));
-                if (!d) continue;
-                decoded = d.text;
-              }
-              const loc = { line: idx + 1, offset: starts[idx] + m.index, endOffset: starts[idx] + m.index + m[0].length };
-              if (!sp.publicKey) {
-                exfilCount++;
-                noteIndicator(fileName, 'Hardcoded secret', loc);
-              }
-              scoreOnce('secret:' + sp.name, sp.weight);
-              if (!canList(fileName, sp.name)) continue;
-              codeFindings.push({
-                severity: sp.severity,
-                category: sp.publicKey ? 'Client Key' : 'Hardcoded Secret',
-                indicator: sp.name,
-                file: fileName,
-                role: fileRole,
-                line: idx + 1,
-                column: colOf(m.index),
-                index: m.index,
-                length: m[0].length,
-                match: m[0],
-                snippet: evidenceAround(line, m.index, Math.min(m[0].length, 120)),
-                decoded,
-                nearUrl: nearestEndpoint(lines, idx, m.index, m[0].length)
-              });
-            }
-          }
-
-          // Quoted literals: decode Base64 when it turns into something readable,
-          // otherwise fall back to the high-entropy check
-          for (const m of quotedRuns(line)) {
-            const lit = m.lit;
-            const dec = decodeBase64Text(lit);
-            const kind = dec ? classifyDecoded(dec.text) : null;
-            if (kind) {
-              // Skip Base64-encoded consent-rejection JSON inside ad-blocker cookie-annoyance rulesets
-              if (adblockRuleset && kind.indicator === 'Encoded JSON (Base64)' && (adblockCookieRuleset || CONSENT_JSON_RE.test(dec.text))) {
-                continue;
-              }
-              const loc = { line: idx + 1, offset: starts[idx] + m.index, endOffset: starts[idx] + m.index + m.length };
-              if (!kind.info) {
-                if (kind.obf) obfCount++; else exfilCount++;
-                noteIndicator(fileName, kind.indicator, loc);
-              }
-              if (kind.secret) noteIndicator(fileName, 'Hardcoded secret', loc);
-              scoreOnce(kind.indicator, kind.weight);
-              if (kind.url) recordEndpoint(kind.url, fileName, { decoded: true, loc });
-              if (!canList(fileName, kind.indicator)) continue;
-              codeFindings.push({
-                severity: kind.severity,
-                category: kind.category,
-                indicator: kind.indicator,
-                file: fileName,
-                role: fileRole,
-                line: idx + 1,
-                column: colOf(m.index),
-                index: m.index,
-                length: m.length,
-                match: lit,
-                snippet: evidenceAround(line, m.index, Math.min(m.length, 80)),
-                decoded: dec.text.length > 300 ? dec.text.slice(0, 300) + '…' : dec.text,
-                nearUrl: kind.wantsNear ? nearestEndpoint(lines, idx, m.index, m.length) : null
-              });
-              continue;
-            }
-
-            if (lit.startsWith('http') || looksLikeAlphabet(lit) || isSpkiPublicKey(lit) || isProtobufDescriptor(lit) || /^sha(?:256|384|512)-[A-Za-z0-9+/=]+$/.test(lit)) continue;
-            // Skip Base64 consent-rejection payloads in ad-blocker cookie-annoyance rulesets
-            if (adblockCookieRuleset && dec && CONSENT_JSON_RE.test(dec.text)) continue;
-            // snake_case message keys (3+ underscores) are i18n identifiers, not secrets
-            if ((lit.match(/_/g) || []).length >= 3) continue;
-            // Already reported by the secret patterns (API keys, tokens): don't list twice
-            if (SECRET_PATTERNS.some(sp => { sp.re.lastIndex = 0; const hit = sp.re.test(lit); sp.re.lastIndex = 0; return hit; })) continue;
-            const ent = shannonEntropy(lit.length > 4096 ? lit.slice(0, 4096) : lit);
-            if (ent <= 4.6) continue;
-            obfCount++;
-            const add = Math.min(2, ENTROPY_SCORE_CAP - entropyScore);
-            entropyScore += add;
-            addScore('code', 'High-entropy string', add);
-            if (!canList(fileName, 'High-Entropy String')) continue;
-            codeFindings.push({
-              severity: 'MEDIUM',
-              category: 'Obfuscation Indicator',
-              indicator: `High-Entropy String (${ent.toFixed(2)} bits)`,
-              file: fileName,
-              role: fileRole,
-              line: idx + 1,
-              column: colOf(m.index),
-              index: m.index,
-              length: m.length,
-              match: lit,
-              snippet: evidenceAround(line, m.index, Math.min(m.length, 80))
-            });
-          }
-
-          // Static decoder for String.fromCharCode(104, 116, 116, 112, ...) obfuscated URLs/strings
-          if (line.includes('fromCharCode')) {
-            const fccRe = /String\.fromCharCode\s*\(\s*((?:(?:0x[0-9a-fA-F]{1,4}|\d{1,3})\s*,\s*){5,256}(?:0x[0-9a-fA-F]{1,4}|\d{1,3}))\s*\)/g;
-            for (const m of line.matchAll(fccRe)) {
-              const codes = m[1].split(',').map(s => Number(s.trim()));
-              if (codes.some(c => !Number.isFinite(c) || c < 9 || c > 126)) continue;
-              const decoded = String.fromCharCode(...codes);
-              const urls = [...decoded.matchAll(urlRegex)].map(u => cleanUrl(u[0]));
-              const loc = { line: idx + 1, offset: starts[idx] + m.index, endOffset: starts[idx] + m.index + m[0].length };
-              if (urls.length) {
-                urls.forEach(u => recordEndpoint(u, fileName, { decoded: true, loc }));
-                obfCount++;
-                noteIndicator(fileName, 'Encoded URL (String.fromCharCode)', loc);
-                scoreOnce('Encoded URL (String.fromCharCode)', 12);
-                if (canList(fileName, 'Encoded URL (String.fromCharCode)')) {
-                  codeFindings.push({
-                    severity: 'HIGH',
-                    category: 'Obfuscation Indicator',
-                    indicator: 'Encoded URL (String.fromCharCode)',
-                    file: fileName,
-                    role: fileRole,
-                    line: idx + 1,
-                    column: colOf(m.index),
-                    index: m.index,
-                    length: m[0].length,
-                    match: m[0],
-                    snippet: evidenceAround(line, m.index, Math.min(m[0].length, 80)),
-                    decoded: decoded.length > 300 ? decoded.slice(0, 300) + '…' : decoded
-                  });
-                }
-              } else if (/\b(?:eval\s*\(|Function\s*\(|document\.cookie|sendBeacon|XMLHttpRequest|WebSocket|importScripts|chrome\.cookies|chrome\.proxy)\b/.test(decoded)) {
-                obfCount++;
-                noteIndicator(fileName, 'Obfuscated string (String.fromCharCode)', loc);
-                scoreOnce('Obfuscated string (String.fromCharCode)', 8);
-                if (canList(fileName, 'Obfuscated string (String.fromCharCode)')) {
-                  codeFindings.push({
-                    severity: 'MEDIUM',
-                    category: 'Obfuscation Indicator',
-                    indicator: 'Obfuscated string (String.fromCharCode)',
-                    file: fileName,
-                    role: fileRole,
-                    line: idx + 1,
-                    column: colOf(m.index),
-                    index: m.index,
-                    length: m[0].length,
-                    match: m[0],
-                    snippet: evidenceAround(line, m.index, Math.min(m[0].length, 80)),
-                    decoded: decoded.length > 300 ? decoded.slice(0, 300) + '…' : decoded
-                  });
-                }
-              }
-            }
-          }
-
-          // Static decoder for constant string-array .join(...) assembled URLs (e.g. ["ht","tps://","evil",".com"].join(""))
-          if (line.includes('.join(')) {
-            const joinRe = /\[\s*((?:(['"])(?:[^'"\\]|\\.){0,64}\2\s*,\s*){2,64}(['"])(?:[^'"\\]|\\.){0,64}\3)\s*\]\s*\.\s*join\s*\(\s*(['"])([^'"\\]{0,4})\4\s*\)/g;
-            for (const m of line.matchAll(joinRe)) {
-              const sep = m[5];
-              const parts = [];
-              for (const p of m[1].matchAll(/(['"])((?:[^'"\\]|\\.)*)\1/g)) parts.push(p[2]);
-              if (parts.length < 3) continue;
-              const joined = parts.join(sep);
-              const urls = [...joined.matchAll(urlRegex)].map(u => cleanUrl(u[0]));
-              if (!urls.length) continue;
-              const loc = { line: idx + 1, offset: starts[idx] + m.index, endOffset: starts[idx] + m.index + m[0].length };
-              urls.forEach(u => recordEndpoint(u, fileName, { decoded: true, loc }));
-              obfCount++;
-              noteIndicator(fileName, 'Assembled URL (Array.join)', loc);
-              scoreOnce('Assembled URL (Array.join)', 12);
-              if (canList(fileName, 'Assembled URL (Array.join)')) {
-                codeFindings.push({
-                  severity: 'HIGH',
-                  category: 'Obfuscation Indicator',
-                  indicator: 'Assembled URL (Array.join)',
+                const finding = {
+                  severity,
+                  category: pat.cat,
+                  indicator,
                   file: fileName,
                   role: fileRole,
                   line: idx + 1,
-                  column: colOf(m.index),
-                  index: m.index,
+                  column: colOf(absIdx),
+                  index: absIdx,
+                  length: m[0].length,
+                  snippet: evidenceAround(line, absIdx, m[0].length),
+                  ...(contextNote ? { contextNote } : {}),
+                  ...(pat.name === 'Hex/Unicode Escape Sequence' ? { match: m[0] } : {})
+                };
+
+                const loc = { line: idx + 1, offset: starts[idx] + absIdx, endOffset: starts[idx] + absIdx + m[0].length };
+
+                // Gated patterns wait until the whole file has been read
+                if (pat.gate) {
+                  if (!gated.has(pat.name)) gated.set(pat.name, { pat, terms: new Set(), hits: [] });
+                  const g = gated.get(pat.name);
+                  g.terms.add(m[0]);
+                  g.hits.push({ finding, loc });
+                  continue;
+                }
+
+                if (!benignDowngrade) {
+                  if (pat.cat.includes('Obfuscation') || pat.cat.includes('Remote')) obfCount++;
+                  else exfilCount++;
+                }
+                if (feedsCapabilities) noteIndicator(fileName, pat.name, loc);
+                scoreOnce(indicator, weight);
+                if (!canList(fileName, indicator)) continue;
+                codeFindings.push(finding);
+              }
+            });
+
+            // Literal secrets (API keys, tokens, Basic auth headers, credentials in URLs)
+            for (const sp of SECRET_PATTERNS) {
+              sp.re.lastIndex = 0;
+              for (const m of chunk.matchAll(sp.re)) {
+                const absIdx = winStart + m.index;
+                if (absIdx < emitMin || absIdx >= emitMax) continue;
+                let decoded = null;
+                if (sp.decode) {
+                  const d = decodeBase64Text(m[0].replace(/^Basic\s+/, ''));
+                  if (!d) continue;
+                  decoded = d.text;
+                }
+                const loc = { line: idx + 1, offset: starts[idx] + absIdx, endOffset: starts[idx] + absIdx + m[0].length };
+                if (!sp.publicKey) {
+                  exfilCount++;
+                  noteIndicator(fileName, 'Hardcoded secret', loc);
+                }
+                scoreOnce('secret:' + sp.name, sp.weight);
+                if (!canList(fileName, sp.name)) continue;
+                codeFindings.push({
+                  severity: sp.severity,
+                  category: sp.publicKey ? 'Client Key' : 'Hardcoded Secret',
+                  indicator: sp.name,
+                  file: fileName,
+                  role: fileRole,
+                  line: idx + 1,
+                  column: colOf(absIdx),
+                  index: absIdx,
                   length: m[0].length,
                   match: m[0],
-                  snippet: evidenceAround(line, m.index, Math.min(m[0].length, 80)),
-                  decoded: joined.length > 300 ? joined.slice(0, 300) + '…' : joined
+                  snippet: evidenceAround(line, absIdx, Math.min(m[0].length, 120)),
+                  decoded,
+                  nearUrl: nearestEndpoint(lines, idx, absIdx, m[0].length)
                 });
               }
             }
-          }
+
+            // Quoted literals: decode Base64 when it turns into something readable,
+            // otherwise fall back to the high-entropy check
+            for (const m of quotedRuns(chunk)) {
+              const absIdx = winStart + m.index;
+              if (absIdx < emitMin || absIdx >= emitMax) continue;
+              const lit = m.lit;
+              const dec = decodeBase64Text(lit);
+              const kind = dec ? classifyDecoded(dec.text) : null;
+              if (kind) {
+                // Skip Base64-encoded consent-rejection JSON inside ad-blocker cookie-annoyance rulesets
+                if (adblockRuleset && kind.indicator === 'Encoded JSON (Base64)' && (adblockCookieRuleset || CONSENT_JSON_RE.test(dec.text))) {
+                  continue;
+                }
+                const loc = { line: idx + 1, offset: starts[idx] + absIdx, endOffset: starts[idx] + absIdx + m.length };
+                if (!kind.info) {
+                  if (kind.obf) obfCount++; else exfilCount++;
+                  noteIndicator(fileName, kind.indicator, loc);
+                }
+                if (kind.secret) noteIndicator(fileName, 'Hardcoded secret', loc);
+                scoreOnce(kind.indicator, kind.weight);
+                if (kind.url) recordEndpoint(kind.url, fileName, { decoded: true, loc });
+                if (!canList(fileName, kind.indicator)) continue;
+                codeFindings.push({
+                  severity: kind.severity,
+                  category: kind.category,
+                  indicator: kind.indicator,
+                  file: fileName,
+                  role: fileRole,
+                  line: idx + 1,
+                  column: colOf(absIdx),
+                  index: absIdx,
+                  length: m.length,
+                  match: lit,
+                  snippet: evidenceAround(line, absIdx, Math.min(m.length, 80)),
+                  decoded: dec.text.length > 300 ? dec.text.slice(0, 300) + '…' : dec.text,
+                  nearUrl: kind.wantsNear ? nearestEndpoint(lines, idx, absIdx, m.length) : null
+                });
+                continue;
+              }
+
+              if (lit.startsWith('http') || looksLikeAlphabet(lit) || isSpkiPublicKey(lit) || isProtobufDescriptor(lit) || /^sha(?:256|384|512)-[A-Za-z0-9+/=]+$/.test(lit)) continue;
+              // Skip Base64 consent-rejection payloads in ad-blocker cookie-annoyance rulesets
+              if (adblockCookieRuleset && dec && CONSENT_JSON_RE.test(dec.text)) continue;
+              // snake_case message keys (3+ underscores) are i18n identifiers, not secrets
+              if ((lit.match(/_/g) || []).length >= 3) continue;
+              // Already reported by the secret patterns (API keys, tokens): don't list twice
+              if (SECRET_PATTERNS.some(sp => { sp.re.lastIndex = 0; const hit = sp.re.test(lit); sp.re.lastIndex = 0; return hit; })) continue;
+              const ent = shannonEntropy(lit.length > 4096 ? lit.slice(0, 4096) : lit);
+              if (ent <= 4.6) continue;
+              obfCount++;
+              const add = Math.min(2, ENTROPY_SCORE_CAP - entropyScore);
+              entropyScore += add;
+              addScore('code', 'High-entropy string', add);
+              if (!canList(fileName, 'High-Entropy String')) continue;
+              codeFindings.push({
+                severity: 'MEDIUM',
+                category: 'Obfuscation Indicator',
+                indicator: `High-Entropy String (${ent.toFixed(2)} bits)`,
+                file: fileName,
+                role: fileRole,
+                line: idx + 1,
+                column: colOf(absIdx),
+                index: absIdx,
+                length: m.length,
+                match: lit,
+                snippet: evidenceAround(line, absIdx, Math.min(m.length, 80))
+              });
+            }
+
+            // Static decoder for String.fromCharCode(104, 116, 116, 112, ...) obfuscated URLs/strings
+            if (chunk.includes('fromCharCode')) {
+              const fccRe = /String\.fromCharCode\s*\(\s*((?:(?:0x[0-9a-fA-F]{1,4}|\d{1,3})\s*,\s*){5,256}(?:0x[0-9a-fA-F]{1,4}|\d{1,3}))\s*\)/g;
+              for (const m of chunk.matchAll(fccRe)) {
+                const absIdx = winStart + m.index;
+                if (absIdx < emitMin || absIdx >= emitMax) continue;
+                const codes = m[1].split(',').map(s => Number(s.trim()));
+                if (codes.some(c => !Number.isFinite(c) || c < 9 || c > 126)) continue;
+                const decoded = String.fromCharCode(...codes);
+                const urls = [...decoded.matchAll(urlRegex)].map(u => cleanUrl(u[0]));
+                const loc = { line: idx + 1, offset: starts[idx] + absIdx, endOffset: starts[idx] + absIdx + m[0].length };
+                if (urls.length) {
+                  urls.forEach(u => recordEndpoint(u, fileName, { decoded: true, loc }));
+                  obfCount++;
+                  noteIndicator(fileName, 'Encoded URL (String.fromCharCode)', loc);
+                  scoreOnce('Encoded URL (String.fromCharCode)', 12);
+                  if (canList(fileName, 'Encoded URL (String.fromCharCode)')) {
+                    codeFindings.push({
+                      severity: 'HIGH',
+                      category: 'Obfuscation Indicator',
+                      indicator: 'Encoded URL (String.fromCharCode)',
+                      file: fileName,
+                      role: fileRole,
+                      line: idx + 1,
+                      column: colOf(absIdx),
+                      index: absIdx,
+                      length: m[0].length,
+                      match: m[0],
+                      snippet: evidenceAround(line, absIdx, Math.min(m[0].length, 80)),
+                      decoded: decoded.length > 300 ? decoded.slice(0, 300) + '…' : decoded
+                    });
+                  }
+                } else if (/\b(?:eval\s*\(|Function\s*\(|document\.cookie|sendBeacon|XMLHttpRequest|WebSocket|importScripts|chrome\.cookies|chrome\.proxy)\b/.test(decoded)) {
+                  obfCount++;
+                  noteIndicator(fileName, 'Obfuscated string (String.fromCharCode)', loc);
+                  scoreOnce('Obfuscated string (String.fromCharCode)', 8);
+                  if (canList(fileName, 'Obfuscated string (String.fromCharCode)')) {
+                    codeFindings.push({
+                      severity: 'MEDIUM',
+                      category: 'Obfuscation Indicator',
+                      indicator: 'Obfuscated string (String.fromCharCode)',
+                      file: fileName,
+                      role: fileRole,
+                      line: idx + 1,
+                      column: colOf(absIdx),
+                      index: absIdx,
+                      length: m[0].length,
+                      match: m[0],
+                      snippet: evidenceAround(line, absIdx, Math.min(m[0].length, 80)),
+                      decoded: decoded.length > 300 ? decoded.slice(0, 300) + '…' : decoded
+                    });
+                  }
+                }
+              }
+            }
+
+            // Static decoder for constant string-array .join(...) assembled URLs (e.g. ["ht","tps://","evil",".com"].join(""))
+            if (chunk.includes('.join(')) {
+              const joinRe = /\[\s*((?:(['"])(?:[^'"\\]|\\.){0,64}\2\s*,\s*){2,64}(['"])(?:[^'"\\]|\\.){0,64}\3)\s*\]\s*\.\s*join\s*\(\s*(['"])([^'"\\]{0,4})\4\s*\)/g;
+              for (const m of chunk.matchAll(joinRe)) {
+                const absIdx = winStart + m.index;
+                if (absIdx < emitMin || absIdx >= emitMax) continue;
+                const sep = m[5];
+                const parts = [];
+                for (const p of m[1].matchAll(/(['"])((?:[^'"\\]|\\.)*)\1/g)) parts.push(p[2]);
+                if (parts.length < 3) continue;
+                const joined = parts.join(sep);
+                const urls = [...joined.matchAll(urlRegex)].map(u => cleanUrl(u[0]));
+                if (!urls.length) continue;
+                const loc = { line: idx + 1, offset: starts[idx] + absIdx, endOffset: starts[idx] + absIdx + m[0].length };
+                urls.forEach(u => recordEndpoint(u, fileName, { decoded: true, loc }));
+                obfCount++;
+                noteIndicator(fileName, 'Assembled URL (Array.join)', loc);
+                scoreOnce('Assembled URL (Array.join)', 12);
+                if (canList(fileName, 'Assembled URL (Array.join)')) {
+                  codeFindings.push({
+                    severity: 'HIGH',
+                    category: 'Obfuscation Indicator',
+                    indicator: 'Assembled URL (Array.join)',
+                    file: fileName,
+                    role: fileRole,
+                    line: idx + 1,
+                    column: colOf(absIdx),
+                    index: absIdx,
+                    length: m[0].length,
+                    match: m[0],
+                    snippet: evidenceAround(line, absIdx, Math.min(m[0].length, 80)),
+                    decoded: joined.length > 300 ? joined.slice(0, 300) + '…' : joined
+                  });
+                }
+              }
+            }
+          });
         });
 
         // Resolve gated patterns now that the whole file has been read
@@ -4250,16 +4390,46 @@ async function sendPrompt(text) {
         return true;
       };
 
+      // Helper for readable cross-file capability breakdown: `bg.js (fetch()) + content.js (Panel / clickstream metadata)`
+      const describeFileBreakdown = (indicatorNames) => {
+        const parts = [];
+        for (const [f, set] of fileIndicators) {
+          const hits = indicatorNames.filter(n => set.has(n));
+          if (hits.length) parts.push(`${f} (${hits.slice(0, 3).join(', ')})`);
+        }
+        return parts.slice(0, 4).join(' + ') + (parts.length > 4 ? ` + ${parts.length - 4} more` : '');
+      };
+
+      const crossFileCorrelations = [];
+
       for (const rule of CAPABILITY_RULES) {
         if (rule.id === 'telemetry') {
           if (!telemetrySdksSeen.size) continue;
           const sdkEntries = [...telemetrySdksSeen.values()];
           const files = [...new Set(sdkEntries.flatMap(e => [...e.files]))];
           const evidence = sdkEntries.flatMap(e => [...e.domains].map(d => `${d} (${e.name})`));
-          const scope = sdkEntries.length === 1
-            ? `Third-party ${sdkEntries[0].kind === 'feature-flag' ? 'feature-flag / telemetry' : sdkEntries[0].kind === 'observability' ? 'error-tracking / telemetry' : 'analytics / telemetry'} SDK (${sdkEntries[0].name})`
-            : `${sdkEntries.length} third-party telemetry / feature-flag SDKs (${sdkEntries.map(e => e.name).join(', ')})`;
-          capabilities.push({ id: rule.id, title: rule.title, severity: rule.severity, desc: rule.desc, scope, files, evidence, expected: false, purposeNote: null, crossFile: false, distantInFile: false, weak: false });
+          const hasInvasiveSignals = deadDropEndpoints.size > 0
+            || allIndicators.has('Panel / clickstream metadata')
+            || allIndicators.has('Hooks page network APIs (fetch/XHR)')
+            || allIndicators.has('Session replay recorder');
+          // For VPN/proxy extensions without invasive tracking, clickstream IDs, or dead-drop C2,
+          // standard web product analytics (e.g. Google Analytics) is evaluated in context rather
+          // than placed under "Not Explained by Its Stated Purpose" by default.
+          const vpnStandardOnly = purposeId === 'vpn' && !hasInvasiveSignals && sdkEntries.every(e => e.standardAnalytics);
+          if (vpnStandardOnly) {
+            for (const ep of endpointMap.values()) {
+              if (ep.telemetrySdk && sdkEntries.some(e => e.name === ep.telemetrySdk.name)) ep.trackerExpected = true;
+            }
+          }
+          const scope = vpnStandardOnly
+            ? `Standard product analytics (${sdkEntries.map(e => e.name).join(', ')}) — evaluate in VPN context`
+            : sdkEntries.length === 1
+              ? `Third-party ${sdkEntries[0].kind === 'feature-flag' ? 'feature-flag / telemetry' : sdkEntries[0].kind === 'observability' ? 'error-tracking / telemetry' : 'analytics / telemetry'} SDK (${sdkEntries[0].name})`
+              : `${sdkEntries.length} third-party telemetry / feature-flag SDKs (${sdkEntries.map(e => e.name).join(', ')})`;
+          const purposeNote = vpnStandardOnly
+            ? { uses: 'Uses standard product analytics (e.g. Google Analytics) for extension telemetry.', check: 'Confirm analytics is anonymous/opt-in and never logs visited URLs or VPN traffic.' }
+            : null;
+          capabilities.push({ id: rule.id, title: rule.title, severity: vpnStandardOnly ? 'LOW' : rule.severity, desc: rule.desc, scope, files, evidence, expected: vpnStandardOnly, purposeNote, crossFile: false, distantInFile: false, weak: false });
           // Domains are already scored per unique host under trackerScore above.
           continue;
         }
@@ -4330,19 +4500,28 @@ async function sendPrompt(text) {
         if (rule.id === 'main_hook') {
           const mwFiles = [...fileIndicators].filter(([, set]) => set.has('MAIN-world page injection')).map(([f]) => f);
           const hookFiles = [...fileIndicators].filter(([, set]) => set.has('Hooks page network APIs (fetch/XHR)')).map(([f]) => f);
-          const files = [...new Set([...mwFiles, ...hookFiles])];
-          if (!files.length) continue;
+          const injFiles = [...fileIndicators].filter(([, set]) => set.has('Dynamic Script Injection') || set.has('Injects scripts into tabs')).map(([f]) => f);
+          const files = [...new Set([...mwFiles, ...hookFiles, ...(hookFiles.length ? injFiles : [])])];
+          if (!mwFiles.length && !hookFiles.length) continue;
           const hasHook = hookFiles.length > 0;
           const hasNet = files.some(f => NET_SINKS.some(n => (fileIndicators.get(f) || new Set()).has(n)));
           const sev = (hasHook || manifestMainWorldBroad || (mwFiles.length > 0 && hasNet)) ? 'HIGH' : 'MEDIUM';
           const ev = [];
           if (mwFiles.length) ev.push('MAIN-world page injection');
           if (hasHook) ev.push('Hooks page network APIs (fetch/XHR)');
-          const scope = (mwFiles.length && hasHook)
-            ? 'Injects into MAIN world and hooks page fetch/XHR'
-            : hasHook
-              ? 'Monkey-patches page fetch/XHR APIs'
-              : (manifestMainWorldBroad ? 'Runs in page MAIN world on every site' : `In ${files.length} file${files.length === 1 ? '' : 's'}`);
+          if (hasHook && injFiles.length) ev.push(...['Dynamic Script Injection', 'Injects scripts into tabs'].filter(n => allIndicators.has(n)));
+          const spansFiles = files.length >= 2 && hasHook && (mwFiles.length > 0 || injFiles.length > 0);
+          const breakdown = spansFiles ? describeFileBreakdown(ev) : '';
+          const scope = spansFiles
+            ? `Cross-file correlation: ${breakdown}`
+            : (mwFiles.length && hasHook)
+              ? 'Injects into MAIN world and hooks page fetch/XHR'
+              : hasHook
+                ? 'Monkey-patches page fetch/XHR APIs'
+                : (manifestMainWorldBroad ? 'Runs in page MAIN world on every site' : `In ${files.length} file${files.length === 1 ? '' : 's'}`);
+          if (spansFiles) {
+            crossFileCorrelations.push({ id: rule.id, title: rule.title, severity: sev, summary: breakdown, files });
+          }
           const purposeNote = profile && profile.caps[rule.id] ? profile.caps[rule.id] : null;
           capabilities.push({ id: rule.id, title: rule.title, severity: sev, desc: rule.desc, scope, files, evidence: ev, expected: !!purposeNote, purposeNote, crossFile: false, distantInFile: false, weak: false });
           const w = CAP_WEIGHT[sev];
@@ -4382,9 +4561,15 @@ async function sendPrompt(text) {
             'Hooks page network APIs (fetch/XHR)',
             ...NET_SINKS.filter(n => allIndicators.has(n))
           ];
-          const scope = hasMainWorld
-            ? 'Paired with MAIN-world fetch/XHR interception (commercial clickstream harvesting)'
-            : 'Paired with page fetch/XHR interception (commercial clickstream harvesting)';
+          const breakdown = files.length >= 2 ? describeFileBreakdown(evidence) : '';
+          const scope = breakdown
+            ? `Cross-file commercial clickstream harvesting: ${breakdown}`
+            : hasMainWorld
+              ? 'Paired with MAIN-world fetch/XHR interception (commercial clickstream harvesting)'
+              : 'Paired with page fetch/XHR interception (commercial clickstream harvesting)';
+          if (files.length >= 2) {
+            crossFileCorrelations.push({ id: rule.id, title: rule.title, severity: sev, summary: breakdown, files });
+          }
           const purposeNote = profile && profile.caps[rule.id] ? profile.caps[rule.id] : null;
           capabilities.push({ id: rule.id, title: rule.title, severity: sev, desc: rule.desc, scope, files, evidence, expected: !!purposeNote, purposeNote, crossFile: false, distantInFile: false, weak: false });
           const w = CAP_WEIGHT[sev];
@@ -4417,15 +4602,18 @@ async function sendPrompt(text) {
             ? (distantFiles.length === 1 ? 'In one bundled file, in separate functions/modules (weak signal)' : `In ${distantFiles.length} bundled files, in separate functions/modules (weak signal)`)
             : (distantFiles.length === 1 ? 'In one file, far apart without a shared function or variable (weak signal)' : `In ${distantFiles.length} files, far apart without a shared function or variable (weak signal)`);
         } else if (satisfied(allIndicators)) {
-          // Each piece exists somewhere, but never together in one file. In a large
-          // extension that's almost guaranteed, so it's listed as weak evidence: low
-          // severity, one point, and kept out of the verdict and the policy check.
+          // Each piece exists somewhere, but never together in one file. Surface a clear
+          // per-file breakdown so auditors can inspect cross-module architecture.
           severity = 'LOW';
           crossFile = true;
           weak = true;
           evidence = evidenceIn(allIndicators);
           files = [...fileIndicators].filter(([, set]) => evidence.some(e => set.has(e))).map(([f]) => f);
-          scope = `Pieces found in ${files.length} separate files`;
+          const breakdown = describeFileBreakdown(evidence);
+          scope = breakdown ? `Pieces found in ${files.length} separate files: ${breakdown}` : `Pieces found in ${files.length} separate files`;
+          if (files.length >= 2) {
+            crossFileCorrelations.push({ id: rule.id, title: rule.title, severity, summary: breakdown, files, weak: true });
+          }
         } else {
           continue;
         }
@@ -4441,8 +4629,11 @@ async function sendPrompt(text) {
       capabilities.sort((x, y) => (x.expected - y.expected) || (sevRank[x.severity] - sevRank[y.severity]));
       permFindings.sort((x, y) => (!!x.expected - !!y.expected) || ((sevRank[x.severity] ?? 4) - (sevRank[y.severity] ?? 4)));
 
-      // Say plainly when part of a file wasn't read
-      (opts.truncated || []).forEach(t => {
+      // Say plainly when part of a file hit the hard safety cap and was not read
+      truncatedList.forEach(t => {
+        const skippedDetail = t.skippedBytes
+          ? `Hit the ${(HARD_SCAN_CAP_CHARS / 1048576).toFixed(0)} MB hard safety cap. Skipped bytes ${t.skippedStart.toLocaleString()}–${t.skippedEnd.toLocaleString()} (${(t.skippedBytes / 1048576).toFixed(1)} MB, ${t.skippedPct}% of file).`
+          : `Scanned the first and last ${(HARD_SCAN_CAP_CHARS / 2 / 1048576).toFixed(0)} MB. Line numbers after the gap are approximate.`;
         codeFindings.push({
           severity: 'LOW',
           category: 'Coverage',
@@ -4450,7 +4641,7 @@ async function sendPrompt(text) {
           file: t.path,
           line: '—',
           column: null,
-          snippet: `Scanned the first and last ${(MAX_SCAN_CHARS / 2 / 1048576).toFixed(0)} MB. Line numbers after the gap are approximate.`
+          snippet: skippedDetail
         });
       });
 
@@ -4501,6 +4692,7 @@ async function sendPrompt(text) {
           ...permFindings.filter(p => !p.expected && (p.severity === 'CRITICAL' || p.severity === 'HIGH')).map(p => `${p.permission} permission`)
         ] : [],
         capabilities,
+        crossFileCorrelations,
         permissions: permFindings,
         attackSurface: surfaceFindings,
         endpoints: Array.from(endpointMap.values()),
@@ -4676,6 +4868,7 @@ async function sendPrompt(text) {
             <div class="finding-head"><span class="finding-title">${escapeHtml(c.indicator)}</span><span class="row" style="gap: var(--s-1)">${c.expected ? expectedTag : ''}${severityBadgeHtml(c.severity)}</span></div>
             <div class="where">${escapeHtml(c.file)}${c.line === '—' ? '' : `, line ${c.line}`}${c.column ? `, column ${c.column}` : ''}${c.category ? `, ${escapeHtml(c.category.toLowerCase())}` : ''}${c.role ? `, runs as ${escapeHtml(c.role)}` : ''}</div>
             ${c.alsoIn ? `<p class="caption">Also found in ${c.alsoIn.length === 1 ? escapeHtml(c.alsoIn[0]) : `${c.alsoIn.length} other files: ${c.alsoIn.map(escapeHtml).join(', ')}`}</p>` : ''}
+            ${c.contextNote ? `<p class="caption">${escapeHtml(c.contextNote)}</p>` : ''}
             ${c.snippet ? `<pre class="evidence">${escapeHtml(c.snippet)}</pre>` : ''}
             ${c.decoded ? `<div class="decoded-label">Decodes to</div><pre class="evidence">${escapeHtml(c.decoded)}</pre>` : ''}
             ${c.nearUrl ? `<p class="caption">Nearest endpoint in the code: <code>${escapeHtml(c.nearUrl)}</code></p>` : ''}
@@ -5203,6 +5396,11 @@ async function sendPrompt(text) {
           ``,
           `## What the Code Adds Up To (${(r.capabilities || []).length})`,
           ...(r.capabilities || []).map(c => `- **[${c.severity}]**${c.crossFile ? ' **[WEAK: pieces in separate files]**' : c.distantInFile ? ' **[WEAK: distant in bundled file]**' : ''}${c.expected ? ' **[EXPECTED]**' : ''} ${c.title}. ${c.desc}${c.expected && c.purposeNote ? `\n  Why ${r.purpose.article} ${r.purpose.label} uses it: ${c.purposeNote.uses} What to check: ${c.purposeNote.check}` : ''}\n  ${c.scope}: ${c.evidence.join(', ')}. Files: ${c.files.join(', ')}`),
+          ...((r.crossFileCorrelations || []).length ? [
+            ``,
+            `## Cross-File Correlations (${r.crossFileCorrelations.length})`,
+            ...r.crossFileCorrelations.map(x => `- **[${x.severity}]**${x.weak ? ' **[WEAK]**' : ''} ${x.title}: ${x.summary}`)
+          ] : []),
           ``,
           `## Flagged Permissions (${r.permissions.length})`,
           ...r.permissions.map(p => `- **[${p.severity}]**${p.expected ? ' **[EXPECTED]**' : ''} \`${p.permission}\`: ${p.desc}`),
@@ -5217,6 +5415,7 @@ async function sendPrompt(text) {
           ...r.codeFindings.map(c => [
             `- **[${c.severity}]**${c.expected ? ' **[EXPECTED]**' : ''} ${c.indicator} (${mdCode(where(c))})${c.role ? `, runs as ${c.role}` : ''}`,
             ...(c.alsoIn ? [`  Also found in ${c.alsoIn.length === 1 ? c.alsoIn[0] : `${c.alsoIn.length} other files: ${c.alsoIn.join(', ')}`}`] : []),
+            ...(c.contextNote ? [`  Context: ${c.contextNote}`] : []),
             `  ${mdCode(c.snippet)}`,
             ...(c.decoded ? [`  Decodes to: ${mdCode(c.decoded)}`] : []),
             ...(c.nearUrl ? [`  Nearest endpoint: ${mdCode(c.nearUrl)}`] : [])
