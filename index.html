@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ExtAudit: static audit</title>
+  <title>ExtAudit: check a browser extension before you install it</title>
   <meta name="description" content="See what a browser extension can do with your data before you install it. Checks permissions, code and privacy promises in your browser. Nothing is uploaded." />
   <meta name="theme-color" content="#eef1f4" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0c1117" media="(prefers-color-scheme: dark)" />
@@ -15,8 +15,60 @@
       if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
     })();
   </script>
-  <meta property="og:title" content="ExtAudit" />
-  <meta property="og:description" content="See what a browser extension can do with your data before you install it. Runs in your browser. Nothing is uploaded." />
+  <link rel="canonical" href="https://extaudit.vercel.app/" />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <meta name="author" content="T3chFalcon" />
+  <meta name="application-name" content="ExtAudit" />
+  <meta name="color-scheme" content="light dark" />
+
+  <!-- Link previews (Open Graph is read by most apps; X reads its own tags first) -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="ExtAudit" />
+  <meta property="og:url" content="https://extaudit.vercel.app/" />
+  <meta property="og:title" content="ExtAudit: check a browser extension before you install it" />
+  <meta property="og:description" content="See what a Chrome, Edge or Firefox extension can do with your data. Permissions, code, trackers and privacy promises, checked in your browser. Nothing is uploaded." />
+  <meta property="og:image" content="https://extaudit.vercel.app/og.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="ExtAudit: see what a browser extension can do with your data before you install it. A sample report scores a VPN extension 85 of 100, critical risk." />
+  <meta property="og:locale" content="en_US" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@T3chFalcon" />
+  <meta name="twitter:creator" content="@T3chFalcon" />
+  <meta name="twitter:title" content="ExtAudit: check a browser extension before you install it" />
+  <meta name="twitter:description" content="See what a Chrome, Edge or Firefox extension can do with your data. Checked in your browser. Nothing is uploaded." />
+  <meta name="twitter:image" content="https://extaudit.vercel.app/og.png" />
+  <meta name="twitter:image:alt" content="ExtAudit: see what a browser extension can do with your data before you install it." />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+  <!-- What search engines show about the tool -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "ExtAudit",
+    "url": "https://extaudit.vercel.app/",
+    "description": "A free browser extension privacy checker. It reads an extension's permissions, code, servers and privacy policy and shows what it can do with your data. It runs in your browser and nothing is uploaded.",
+    "applicationCategory": "SecurityApplication",
+    "operatingSystem": "Any",
+    "browserRequirements": "Requires a modern web browser with JavaScript",
+    "isAccessibleForFree": true,
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "image": "https://extaudit.vercel.app/og.png",
+    "screenshot": "https://extaudit.vercel.app/og.png",
+    "featureList": [
+      "Audit .crx, .xpi and .zip extension packages",
+      "Audit Firefox add-ons straight from a store link",
+      "Risk score judged against the extension's purpose",
+      "Privacy policy checked against the code",
+      "Compare two versions of an extension",
+      "PDF, Markdown and JSON reports"
+    ],
+    "author": { "@type": "Person", "name": "T3chFalcon", "url": "https://x.com/T3chFalcon" },
+    "sameAs": ["https://github.com/T3chfalcon/extaudit"]
+  }
+  </script>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230e1a25'/%3E%3Crect x='7' y='9' width='18' height='4' fill='%23fff'/%3E%3Crect x='7' y='15' width='11' height='4' fill='%236cc3dd'/%3E%3Crect x='7' y='21' width='15' height='4' fill='%23fff'/%3E%3C/svg%3E" />
 
   <!-- JSZip: the page's only network request. Pinned + Subresource Integrity, so the browser
@@ -705,7 +757,7 @@
     }
 
     // ExtAudit is a single page. The hash only matters for shared reports (#r=...).
-    const ROUTES = { '#audit': { mod: 'auditor', title: 'ExtAudit: audit a browser extension' } };
+    const ROUTES = { '#audit': { mod: 'auditor', title: 'ExtAudit: check a browser extension before you install it' } };
 
     function switchModule() {
       document.getElementById('module-auditor').hidden = false;
