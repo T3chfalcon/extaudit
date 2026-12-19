@@ -104,5 +104,16 @@ export async function loadEngine(htmlPath = path.join(ROOT, 'index.html')) {
     return auditPackage(bytes, name, opts);
   }
 
-  return { ctx, run, auditPackage, auditFixture, JSZip };
+  // Audit `newer` normally, then compare it with `older` through the page's version comparison
+  async function compareFixtures(older, newer) {
+    await auditFixture({ ...newer, name: 'newer.zip' });
+    const zip = new JSZip();
+    zip.file('manifest.json', JSON.stringify(older.manifest));
+    for (const [p, body] of Object.entries(older.files || {})) zip.file(p, body);
+    ctx.__older = new File([await zip.generateAsync({ type: 'uint8array' })], 'older.zip');
+    await run('unpackPackage(__older).then(input => compareWith(input, "the older fixture"))');
+    return run(`(() => { const r = lastAuditReport; return { report: r, diff: r.versionDiff, items: diffItems(r.versionDiff, '') }; })()`);
+  }
+
+  return { ctx, run, auditPackage, auditFixture, compareFixtures, JSZip };
 }

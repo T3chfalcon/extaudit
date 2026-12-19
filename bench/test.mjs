@@ -2,7 +2,7 @@
 // node bench/test.mjs --verbose  also print each report's score breakdown
 // node bench/test.mjs mal-       only fixtures whose id contains "mal-"
 import { loadEngine } from './engine.mjs';
-import { FIXTURES } from './fixtures.mjs';
+import { FIXTURES, DIFF_FIXTURES } from './fixtures.mjs';
 
 const args = process.argv.slice(2);
 const verbose = args.includes('--verbose');
@@ -46,6 +46,27 @@ for (const fx of FIXTURES) {
     console.log('  findings:', r.codeFindings.map(f => `[${f.severity}] ${f.indicator}`).join(' | '));
     console.log('  caps:', strong(r).map(c => `${c.expected ? 'exp:' : ''}${c.id}`).join(', '), ' beyond:', r.beyondPurpose.join(' | '));
   }
+}
+
+// Version comparison
+for (const fx of DIFF_FIXTURES) {
+  if (filter && !fx.id.includes(filter)) continue;
+  let out, errs = [];
+  try {
+    out = await engine.compareFixtures(fx.older, fx.newer);
+    const e = fx.expect || {};
+    const ups = out.items.filter(x => x.dir === 'up').map(x => x.title);
+    const downs = out.items.filter(x => x.dir === 'down').map(x => x.title);
+    for (const u of e.up || []) if (!ups.some(t => new RegExp(u, 'i').test(t))) errs.push(`missing change /${u}/`);
+    for (const d of e.down || []) if (!downs.some(t => new RegExp(d, 'i').test(t))) errs.push(`missing removal /${d}/`);
+    for (const n of e.noUp || []) { const hit = ups.find(t => new RegExp(n, 'i').test(t)); if (hit) errs.push(`unwanted change "${hit}"`); }
+    if (e.check) { const res = e.check(out.items, out.diff); if (res !== true) errs.push(res || 'check failed'); }
+    if (e.count != null && out.items.length !== e.count) errs.push(`${out.items.length} changes listed (want ${e.count}): ${out.items.map(x => x.title).join(' | ')}`);
+  } catch (err) { errs = ['crashed: ' + (err && err.stack || err)]; }
+  if (errs.length) failed++;
+  const d = out && out.diff;
+  rows.push({ id: fx.id, ok: !errs.length, score: d ? `${d.from.score}→${d.to.score}` : '-', level: d ? d.to.level : '-', purpose: d ? d.to.purpose || '-' : '-', errs });
+  if (verbose && out) { console.log(`\n${fx.id}: ${fx.about}`); for (const x of out.items) console.log(`  [${x.dir}${x.dir === 'up' ? ' ' + x.severity : ''}] ${x.title}${x.detail ? ' | ' + x.detail : ''}`); }
 }
 
 // Share link round trip on the last report

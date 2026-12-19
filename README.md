@@ -29,6 +29,7 @@ ExtAudit runs in your browser. The files you check are never uploaded. It is one
 - **Code findings**, each with the file, line and the code around it. Minified code is reformatted so you can read it. ExtAudit works out where each file runs (inside web pages, in the background or in the extension's own pages), and judges it on that.
 - **Hidden secrets.** Base64 strings are decoded, so passwords, hidden links and keys show up plainly.
 - **Store details** for Firefox links: developer, users, rating and last update.
+- **What changed between versions.** Pick an earlier version from the Firefox store, or drop in another version's file, and ExtAudit lists what the update added or dropped: permissions, sites it contacts, trackers, risky combinations, page scripts, and a changed add-on ID or update address. Sold or hijacked extensions often show up this way.
 
 ### Purposes it knows
 
@@ -45,7 +46,7 @@ The share link holds a short summary of the report inside the link itself, after
 ## Privacy
 
 - One network request on load: JSZip 3.10.1 from cdnjs, locked with an integrity hash.
-- Firefox store links also contact addons.mozilla.org for that add-on only.
+- Firefox store links also contact addons.mozilla.org for that add-on only: its listing, privacy policy, version list and the files you audit or compare.
 - No proxy, no analytics, no tracking.
 - The only thing saved is your light or dark theme choice, in your own browser.
 

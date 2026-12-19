@@ -8,7 +8,7 @@ Checks that rule changes don't break ExtAudit. It runs the engine from `index.ht
 node bench/test.mjs
 ```
 
-These are made-up extensions with known answers: keyloggers, cookie thieves, wallet drainers and hidden addresses that must stay caught, plus ordinary extensions that must not be flagged. Run it before every commit. It exits with an error if anything fails.
+These are made-up extensions with known answers: keyloggers, cookie thieves, wallet drainers and hidden addresses that must stay caught, plus ordinary extensions that must not be flagged. Run it before every commit. It exits with an error if anything fails. Pairs of versions check the version comparison: an update after a sale must be flagged, and a clean-up or an unchanged release must not.
 
 - `--verbose` prints each fixture's score breakdown.
 - A word after the command runs only matching fixtures, for example `node bench/test.mjs mal-`.

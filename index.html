@@ -281,7 +281,8 @@
     .shared-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-3); background: var(--inset); }
     .shared-banner p { font-size: var(--fs-small); }
     .policy-form { display: grid; gap: var(--s-2); }
-    #list-policy:not(:empty) { margin-top: var(--s-6); }
+    #list-policy:not(:empty), #list-diff:not(:empty) { margin-top: var(--s-6); }
+    #diff-store-row select { min-width: 0; max-width: 100%; }
     .policy-form label { font-weight: 700; font-size: var(--fs-small); }
     .policy-form .hint { font-size: var(--fs-caption); color: var(--text-muted); }
     /* Their sentence, set as a quotation: larger type and hanging quote marks, no side rule */
@@ -604,6 +605,25 @@
             <ul id="list-policy" class="findings"></ul>
           </section>
 
+          <section class="panel" aria-labelledby="h-diff" id="diff-panel">
+            <div class="section-head"><h2 id="h-diff">What changed between versions</h2><span id="badge-diff" class="count"></span></div>
+            <form id="diff-form" class="policy-form">
+              <div id="diff-store-row" class="row" hidden>
+                <label for="diff-version">Compare with</label>
+                <select id="diff-version"></select>
+                <button type="submit" class="btn" id="diff-submit">Compare</button>
+              </div>
+              <div class="row">
+                <button type="button" class="btn" onclick="document.getElementById('diff-file').click()">Choose another version’s file</button>
+                <input id="diff-file" type="file" accept=".crx,.xpi,.zip" class="visually-hidden" tabindex="-1" aria-label="Another version’s file">
+              </div>
+              <p class="hint">Sold or hijacked extensions often show up as an update that quietly adds permissions, servers or a new update address. ExtAudit audits the other version the same way and lists what changed.</p>
+            </form>
+            <div id="diff-status" class="store-result" aria-live="polite"></div>
+            <p id="diff-headline" class="finding-desc"></p>
+            <ul id="list-diff" class="findings"></ul>
+          </section>
+
           <div class="split split-1-1">
             <section class="panel" aria-labelledby="h-perms">
               <div class="section-head"><h2 id="h-perms">Permissions and host access</h2><span id="badge-perm-count" class="count"></span></div>
@@ -636,7 +656,7 @@
   </main>
 
   <footer class="wrap">
-    <p>ExtAudit runs entirely in your browser. Its one network request loads JSZip 3.10.1 from cdnjs, checked against a Subresource Integrity hash. If you audit from a Firefox store link, it also fetches that add-on’s listing, privacy policy and file from addons.mozilla.org, and nothing else. Share links keep a short summary inside the link, in the part browsers never send to a server.</p>
+    <p>ExtAudit runs entirely in your browser. Its one network request loads JSZip 3.10.1 from cdnjs, checked against a Subresource Integrity hash. If you audit from a Firefox store link, it also fetches that add-on’s listing, privacy policy, version list and the files you audit or compare from addons.mozilla.org, and nothing else. Share links keep a short summary inside the link, in the part browsers never send to a server.</p>
     <p>Static analysis reads patterns, not intent. A clean report means none of these patterns were found, not that the extension is safe.</p>
     <p>Designed and built by <a href="https://x.com/T3chFalcon" rel="me noopener" target="_blank">@T3chFalcon</a>. More work at <a href="https://tomiwa-falade.com/research" rel="me noopener" target="_blank">tomiwa-falade.com/research</a>. Source code on <a href="https://github.com/T3chfalcon/extaudit" rel="noopener" target="_blank">GitHub</a>.</p>
   </footer>
@@ -1820,6 +1840,8 @@ async function sendPrompt(text) {
       return {
         source: 'addons.mozilla.org',
         url: meta.url || null,
+        slug: meta.slug || null,
+        currentFileId: meta.current_version && meta.current_version.file ? meta.current_version.file.id : null,
         name,
         version,
         authors: (meta.authors || []).map(a => a.name).filter(Boolean),
@@ -1943,100 +1965,105 @@ async function sendPrompt(text) {
     }
     document.getElementById('store-form').addEventListener('submit', auditFromStoreLink);
 
+    // A message meant for the reader as-is, not wrapped in "couldn't unpack"
+    class PackageError extends Error {}
+
+    // Unzips a .crx, .xpi or .zip into what runStaticAnalysis needs
+    async function unpackPackage(archive) {
+      let buffer = await archive.arrayBuffer();
+      let bytes = new Uint8Array(buffer);
+
+      // For .crx files (CRX2 & CRX3), locate PKZIP magic bytes 0x50 0x4B 0x03 0x04
+      if (/\.crx$/i.test(archive.name)) {
+        let zipOffset = -1;
+        for (let i = 0; i < bytes.length - 4; i++) {
+          if (bytes[i] === 0x50 && bytes[i + 1] === 0x4B && bytes[i + 2] === 0x03 && bytes[i + 3] === 0x04) {
+            zipOffset = i;
+            break;
+          }
+        }
+        if (zipOffset === -1) throw new PackageError(`${archive.name} isn’t a valid .crx: no ZIP data found after the header.`);
+        bytes = bytes.slice(zipOffset);
+      }
+
+      const zip = await JSZip.loadAsync(bytes);
+      const jsFiles = {};
+      const truncated = [];
+      const paths = Object.keys(zip.files).filter(p => !zip.files[p].dir);
+
+      // The extension's own manifest is the one closest to the root; nested ones
+      // belong to bundled libraries.
+      const manifestPath = paths
+        .filter(p => /(^|\/)manifest\.json$/i.test(p))
+        .sort((a, b) => a.split('/').length - b.split('/').length || a.length - b.length)[0];
+      const baseDir = manifestPath ? manifestPath.slice(0, manifestPath.length - 'manifest.json'.length) : '';
+      const manifestText = manifestPath ? stripBom(await zip.files[manifestPath].async('string')) : '';
+
+      // Locale messages for __MSG_name__ resolution
+      const locales = {};
+      for (const p of paths) {
+        if (!p.startsWith(baseDir)) continue;
+        const lm = p.slice(baseDir.length).match(/^_locales\/([^/]+)\/messages\.json$/i);
+        if (!lm) continue;
+        try { locales[lm[1].toLowerCase()] = JSON.parse(stripBom(await zip.files[p].async('string'))); } catch (_) {}
+      }
+
+      // Extension HTML pages (popup, options, offscreen...) tell us which scripts are UI
+      const htmlFiles = {};
+      for (const p of paths) {
+        if (p.startsWith(baseDir) && /\.html?$/i.test(p)) htmlFiles[p] = await zip.files[p].async('string');
+      }
+
+      // Static MV3 declarativeNetRequest JSON rulesets declared in manifest
+      const dnrRuleFiles = {};
+      if (manifestText) {
+        try {
+          const mObj = JSON.parse(manifestText);
+          const ruleRes = mObj && mObj.declarative_net_request && Array.isArray(mObj.declarative_net_request.rule_resources)
+            ? mObj.declarative_net_request.rule_resources : [];
+          for (const rr of ruleRes) {
+            if (!rr || typeof rr.path !== 'string') continue;
+            const cleanP = rr.path.replace(/^\.?\//, '');
+            const fullP = baseDir + cleanP;
+            const entry = zip.files[fullP] || zip.files[cleanP];
+            if (entry && !entry.dir) {
+              const text = await entry.async('string');
+              if (text.length <= 8 * 1024 * 1024) dnrRuleFiles[fullP] = text;
+            }
+          }
+        } catch (_) {}
+      }
+
+      for (const path of paths) {
+        if (!/\.[cm]?js$/i.test(path)) continue;
+        const text = await zip.files[path].async('string');
+        if (text.length > HARD_SCAN_CAP_CHARS) {
+          const half = Math.floor(HARD_SCAN_CAP_CHARS / 2);
+          const skippedStart = half;
+          const skippedEnd = text.length - half;
+          const skippedBytes = skippedEnd - skippedStart;
+          const skippedPct = ((skippedBytes / text.length) * 100).toFixed(1);
+          jsFiles[path] = text.slice(0, half) + SCAN_GAP_MARKER + text.slice(-half);
+          truncated.push({ path, size: text.length, skippedStart, skippedEnd, skippedBytes, skippedPct });
+        } else {
+          jsFiles[path] = text;
+        }
+      }
+
+      return { manifestText, jsFiles, packageName: archive.name, opts: { locales, truncated, baseDir, htmlFiles, dnrRuleFiles } };
+    }
+
     async function handleUploadedFiles(fileList, extraOpts = {}) {
       try {
         const files = Array.from(fileList);
         const archive = files.find(f => /\.(zip|crx|xpi)$/i.test(f.name));
 
         if (archive) {
-          let buffer = await archive.arrayBuffer();
-          let bytes = new Uint8Array(buffer);
-
-          // For .crx files (CRX2 & CRX3), locate PKZIP magic bytes 0x50 0x4B 0x03 0x04
-          if (/\.crx$/i.test(archive.name)) {
-            let zipOffset = -1;
-            for (let i = 0; i < bytes.length - 4; i++) {
-              if (bytes[i] === 0x50 && bytes[i + 1] === 0x4B && bytes[i + 2] === 0x03 && bytes[i + 3] === 0x04) {
-                zipOffset = i;
-                break;
-              }
-            }
-            if (zipOffset === -1) {
-              const msg = `${archive.name} isn’t a valid .crx: no ZIP data found after the header.`;
-              document.getElementById('loaded-package-meta').textContent = msg;
-              showToast(msg, 'error');
-              return;
-            }
-            bytes = bytes.slice(zipOffset);
-          }
-
-          const zip = await JSZip.loadAsync(bytes);
-          const jsFiles = {};
-          const truncated = [];
-          const paths = Object.keys(zip.files).filter(p => !zip.files[p].dir);
-
-          // The extension's own manifest is the one closest to the root; nested ones
-          // belong to bundled libraries.
-          const manifestPath = paths
-            .filter(p => /(^|\/)manifest\.json$/i.test(p))
-            .sort((a, b) => a.split('/').length - b.split('/').length || a.length - b.length)[0];
-          const baseDir = manifestPath ? manifestPath.slice(0, manifestPath.length - 'manifest.json'.length) : '';
-          const manifestText = manifestPath ? stripBom(await zip.files[manifestPath].async('string')) : '';
-
-          // Locale messages for __MSG_name__ resolution
-          const locales = {};
-          for (const p of paths) {
-            if (!p.startsWith(baseDir)) continue;
-            const lm = p.slice(baseDir.length).match(/^_locales\/([^/]+)\/messages\.json$/i);
-            if (!lm) continue;
-            try { locales[lm[1].toLowerCase()] = JSON.parse(stripBom(await zip.files[p].async('string'))); } catch (_) {}
-          }
-
-          // Extension HTML pages (popup, options, offscreen...) tell us which scripts are UI
-          const htmlFiles = {};
-          for (const p of paths) {
-            if (p.startsWith(baseDir) && /\.html?$/i.test(p)) htmlFiles[p] = await zip.files[p].async('string');
-          }
-
-          // Static MV3 declarativeNetRequest JSON rulesets declared in manifest
-          const dnrRuleFiles = {};
-          if (manifestText) {
-            try {
-              const mObj = JSON.parse(manifestText);
-              const ruleRes = mObj && mObj.declarative_net_request && Array.isArray(mObj.declarative_net_request.rule_resources)
-                ? mObj.declarative_net_request.rule_resources : [];
-              for (const rr of ruleRes) {
-                if (!rr || typeof rr.path !== 'string') continue;
-                const cleanP = rr.path.replace(/^\.?\//, '');
-                const fullP = baseDir + cleanP;
-                const entry = zip.files[fullP] || zip.files[cleanP];
-                if (entry && !entry.dir) {
-                  const text = await entry.async('string');
-                  if (text.length <= 8 * 1024 * 1024) dnrRuleFiles[fullP] = text;
-                }
-              }
-            } catch (_) {}
-          }
-
-          for (const path of paths) {
-            if (!/\.[cm]?js$/i.test(path)) continue;
-            const text = await zip.files[path].async('string');
-            if (text.length > HARD_SCAN_CAP_CHARS) {
-              const half = Math.floor(HARD_SCAN_CAP_CHARS / 2);
-              const skippedStart = half;
-              const skippedEnd = text.length - half;
-              const skippedBytes = skippedEnd - skippedStart;
-              const skippedPct = ((skippedBytes / text.length) * 100).toFixed(1);
-              jsFiles[path] = text.slice(0, half) + SCAN_GAP_MARKER + text.slice(-half);
-              truncated.push({ path, size: text.length, skippedStart, skippedEnd, skippedBytes, skippedPct });
-            } else {
-              jsFiles[path] = text;
-            }
-          }
-
-          const jsCount = Object.keys(jsFiles).length;
+          const unpacked = await unpackPackage(archive);
+          diffBase = null;
+          const jsCount = Object.keys(unpacked.jsFiles).length;
           document.getElementById('loaded-package-meta').textContent = `Audited ${archive.name}, ${jsCount} script${jsCount === 1 ? '' : 's'}.`;
-          runStaticAnalysis(manifestText, jsFiles, archive.name, { locales, truncated, baseDir, htmlFiles, dnrRuleFiles, ...extraOpts });
+          runStaticAnalysis(unpacked.manifestText, unpacked.jsFiles, archive.name, { ...unpacked.opts, ...extraOpts });
           showResults();
         } else {
           // Individual .json / .js files
@@ -2047,13 +2074,14 @@ async function sendPrompt(text) {
             if (/\.json$/i.test(f.name)) manifestText = text;
             else if (/\.[cm]?js$/i.test(f.name)) jsFiles[f.name] = text;
           }
+          diffBase = null;
           document.getElementById('loaded-package-meta').textContent = `Audited ${files.map(f => f.name).join(', ')}.`;
           runStaticAnalysis(manifestText, jsFiles, files[0].name, { ...extraOpts });
           showResults();
         }
       } catch (err) {
         console.error(err);
-        const reason = typeof JSZip === 'undefined'
+        const reason = err instanceof PackageError ? err.message : typeof JSZip === 'undefined'
           ? 'JSZip did not load, so archives can’t be opened. Check your connection, or paste the manifest and scripts instead.'
           : `Couldn’t unpack that file (${err.message}). Is it a valid .crx, .xpi or .zip?`;
         document.getElementById('loaded-package-meta').textContent = reason;
@@ -4928,7 +4956,7 @@ async function sendPrompt(text) {
       };
       if (opts.keepPolicy && lastPolicyText) lastAuditReport.policyCheck = checkPolicy(lastPolicyText, lastAuditReport);
 
-      renderAuditResults(lastAuditReport, exfilCount, obfCount);
+      if (!opts.noRender) renderAuditResults(lastAuditReport, exfilCount, obfCount);
     }
 
     // Severity is shown three ways: word, pip count, colour. Never colour alone.
@@ -5103,6 +5131,7 @@ async function sendPrompt(text) {
 
       renderStoreContext(report);
       renderPolicy(report);
+      refreshDiffPanel(report);
       renderSharedBanner(report);
     }
 
@@ -5316,6 +5345,258 @@ async function sendPrompt(text) {
           </li>`).join('')
         : `<li class="empty">No checkable promises found. ExtAudit looks for statements such as “we don’t collect your browsing history”, “we never sell your data to third parties” or “your data stays on your device”.</li>`;
     }
+
+    // ---------------------------------------------------------------- version comparison
+    // Audits another version of the same extension without touching what's on screen, then
+    // lists what this version gained or dropped. Silent permission growth, new servers and
+    // a changed add-on id or update address are how sold or hijacked extensions show up.
+    let diffBase = null;   // { input, label, forPackage } of the version compared against
+    let diffToken = 0;     // a newer audit or comparison makes an older one's result stale
+
+    function auditQuietly(input, purpose) {
+      const saved = { inputs: lastAuditInputs, sources: lastAuditSources, report: lastAuditReport, shared: sharedView, cache: new Map(lineCache) };
+      try {
+        runStaticAnalysis(input.manifestText, input.jsFiles, input.packageName, { ...input.opts, purpose: purpose || 'none', keepPolicy: true, noRender: true });
+        return lastAuditReport;
+      } finally {
+        lastAuditInputs = saved.inputs; lastAuditSources = saved.sources; lastAuditReport = saved.report; sharedView = saved.shared;
+        lineCache.clear(); saved.cache.forEach((v, k) => lineCache.set(k, v));
+      }
+    }
+
+    function manifestFacts(text) {
+      let m = null;
+      try { m = JSON.parse(stripBom(text || '')); } catch (_) {}
+      if (!m || typeof m !== 'object') return null;
+      const gecko = (m.browser_specific_settings && m.browser_specific_settings.gecko) || (m.applications && m.applications.gecko) || {};
+      const author = typeof m.author === 'string' ? m.author : (m.author && m.author.email) || m.developer && m.developer.name || '';
+      const matches = new Set();
+      (m.content_scripts || []).forEach(c => (c.matches || []).forEach(x => matches.add(String(x))));
+      return {
+        id: gecko.id || m.key ? String(gecko.id || 'key:' + String(m.key).slice(0, 16)) : '',
+        updateUrl: gecko.update_url || m.update_url || '',
+        homepage: m.homepage_url || '',
+        author: String(author || ''),
+        csp: JSON.stringify(m.content_security_policy || ''),
+        mv: m.manifest_version || '',
+        matches
+      };
+    }
+
+    function diffReports(older, newer, olderIn, newerIn) {
+      const SEVR = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
+      const delta = (a, b, key) => {
+        const A = new Map((a || []).map(x => [key(x), x]));
+        const B = new Map((b || []).map(x => [key(x), x]));
+        return { added: [...B].filter(([k]) => !A.has(k)).map(([, v]) => v), removed: [...A].filter(([k]) => !B.has(k)).map(([, v]) => v) };
+      };
+      const strong = (r) => (r.capabilities || []).filter(c => !c.weak && !c.crossFile && !c.distantInFile);
+      const sites = (r) => {
+        const m = new Map();
+        for (const e of r.endpoints || []) {
+          const d = registrableDomain(String(e.domain || ''));
+          if (!d) continue;
+          const cur = m.get(d) || { domain: d, tracker: false, trackerExpected: true };
+          if (e.isTracker) { cur.tracker = true; if (!e.trackerExpected) cur.trackerExpected = false; }
+          m.set(d, cur);
+        }
+        return [...m.values()];
+      };
+      const kinds = (r) => {
+        const m = new Map();
+        for (const f of r.codeFindings || []) {
+          if (f.expected || !(f.severity in SEVR) || f.severity === 'LOW') continue;
+          const cur = m.get(f.indicator);
+          if (!cur) m.set(f.indicator, { indicator: f.indicator, severity: f.severity, count: 1 });
+          else { cur.count++; if (SEVR[f.severity] < SEVR[cur.severity]) cur.severity = f.severity; }
+        }
+        return [...m.values()];
+      };
+      const size = (input) => {
+        const files = Object.values((input && input.jsFiles) || {});
+        return { files: files.length, bytes: files.reduce((n, t) => n + t.length, 0) };
+      };
+      const mo = manifestFacts(olderIn && olderIn.manifestText);
+      const mn = manifestFacts(newerIn && newerIn.manifestText);
+      const identity = [];
+      if (mo && mn) {
+        if (mo.id !== mn.id) identity.push({ what: 'Add-on ID', from: mo.id || 'none', to: mn.id || 'none', severity: 'HIGH' });
+        if (mo.updateUrl !== mn.updateUrl) identity.push({ what: 'Update address', from: mo.updateUrl || 'the store', to: mn.updateUrl || 'the store', severity: mn.updateUrl ? 'HIGH' : 'LOW' });
+        if (mo.homepage !== mn.homepage) identity.push({ what: 'Homepage', from: mo.homepage || 'none', to: mn.homepage || 'none', severity: 'MEDIUM' });
+        if (mo.author !== mn.author) identity.push({ what: 'Author', from: mo.author || 'none', to: mn.author || 'none', severity: 'MEDIUM' });
+        if (mo.csp !== mn.csp) identity.push({ what: 'Content security policy', from: mo.csp === '""' ? 'default' : 'custom', to: mn.csp === '""' ? 'default' : 'custom', severity: 'MEDIUM' });
+        if (mo.mv !== mn.mv) identity.push({ what: 'Manifest version', from: `V${mo.mv}`, to: `V${mn.mv}`, severity: 'LOW' });
+      }
+      const norm = (set) => new Set([...set].map(x => isBroadMatch(x) ? '<all_urls>' : x));
+      const om = mo ? norm(mo.matches) : null, nm = mn ? norm(mn.matches) : null;
+      const matches = om && nm ? { added: [...nm].filter(x => !om.has(x)), removed: [...om].filter(x => !nm.has(x)) } : { added: [], removed: [] };
+      const so = size(olderIn), sn = size(newerIn);
+      return {
+        from: { version: older.version, score: older.riskScore, level: older.riskLevel, purpose: older.purpose && older.purpose.id },
+        to: { version: newer.version, score: newer.riskScore, level: newer.riskLevel, purpose: newer.purpose && newer.purpose.id },
+        // Every spelling of "all sites" is one permission, so <all_urls> replacing *://*/* isn't a change
+        permissions: delta(older.permissions, newer.permissions, p => isBroadMatch(p.permission) ? 'every site' : p.permission),
+        surface: delta(older.attackSurface, newer.attackSurface, x => x.title),
+        capabilities: delta(strong(older), strong(newer), c => c.id),
+        sites: delta(sites(older), sites(newer), x => x.domain),
+        findings: delta(kinds(older), kinds(newer), x => x.indicator),
+        matches,
+        identity,
+        code: { filesFrom: so.files, filesTo: sn.files, bytesFrom: so.bytes, bytesTo: sn.bytes, obfFrom: (older.stats || {}).obf || 0, obfTo: (newer.stats || {}).obf || 0 }
+      };
+    }
+
+    // Plain sentences, riskiest first. dir: 'up' adds risk, 'down' removes it, 'info' neither.
+    function diffItems(d, purposeLabel) {
+      const items = [];
+      const SEVR = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
+      const exp = (x) => x.expected ? ` Expected for ${purposeLabel || 'its purpose'}.` : '';
+      for (const x of d.identity) items.push({ dir: x.severity === 'LOW' ? 'info' : 'up', severity: x.severity, title: `${x.what} changed`, detail: `${x.from} → ${x.to}.${x.what === 'Add-on ID' ? ' A new ID can mean a different publisher took over the listing.' : x.what === 'Update address' && x.to !== 'the store' ? ' Updates now come from outside the store, without its review.' : ''}` });
+      for (const c of d.capabilities.added) items.push({ dir: c.expected ? 'info' : 'up', severity: c.severity, title: `New combination: ${c.title}`, detail: `${c.scope}: ${c.evidence.join(', ')}.${exp(c)}` });
+      for (const p of d.permissions.added) items.push({ dir: p.expected ? 'info' : 'up', severity: p.severity, title: `New permission: ${p.permission}`, detail: `${p.desc}${exp(p)}` });
+      if (d.matches.added.length) items.push({ dir: 'up', severity: d.matches.added.some(isBroadMatch) ? 'HIGH' : 'MEDIUM', title: `Its page scripts now also run on ${plural(d.matches.added.length, 'more pattern', 'more patterns')}`, detail: d.matches.added.slice(0, 8).join(', ') + (d.matches.added.length > 8 ? ', …' : '') + '.' });
+      const newTrackers = d.sites.added.filter(x => x.tracker && !x.trackerExpected);
+      if (newTrackers.length) items.push({ dir: 'up', severity: 'HIGH', title: `New tracker${newTrackers.length === 1 ? '' : 's'}: ${newTrackers.map(x => x.domain).join(', ')}`, detail: 'Known tracking or analytics services that the earlier version didn’t contact.' });
+      const newSites = d.sites.added.filter(x => !(x.tracker && !x.trackerExpected));
+      if (newSites.length) items.push({ dir: 'up', severity: 'MEDIUM', title: `Contacts ${plural(newSites.length, 'new site', 'new sites')}`, detail: newSites.slice(0, 12).map(x => x.domain).join(', ') + (newSites.length > 12 ? ', …' : '') + '.' });
+      for (const s of d.surface.added) items.push({ dir: s.expected ? 'info' : 'up', severity: s.severity, title: `New attack surface: ${s.title}`, detail: `${s.detail || ''}${exp(s)}` });
+      for (const f of d.findings.added) items.push({ dir: 'up', severity: f.severity, title: `New in the code: ${f.indicator}`, detail: `${plural(f.count, 'place', 'places')}, not seen in the earlier version.` });
+      const { bytesFrom, bytesTo, obfFrom, obfTo, filesFrom, filesTo } = d.code;
+      const kb = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+      if (obfTo > obfFrom && obfTo - obfFrom >= 2) items.push({ dir: 'up', severity: 'MEDIUM', title: 'More obfuscation signs', detail: `${obfFrom} → ${obfTo}.` });
+      if (bytesFrom && bytesTo > bytesFrom * 1.5 && bytesTo - bytesFrom > 200 * 1024) items.push({ dir: 'info', severity: 'LOW', title: 'Much more code', detail: `${kb(bytesFrom)} in ${plural(filesFrom, 'script', 'scripts')} → ${kb(bytesTo)} in ${plural(filesTo, 'script', 'scripts')}. Big jumps are worth a closer look at what was added.` });
+      for (const c of d.capabilities.removed) items.push({ dir: 'down', severity: c.severity, title: `No longer found: ${c.title}` });
+      for (const p of d.permissions.removed) items.push({ dir: 'down', severity: p.severity, title: `Permission dropped: ${p.permission}` });
+      if (d.sites.removed.length) items.push({ dir: 'down', severity: 'LOW', title: `Stopped contacting ${plural(d.sites.removed.length, 'site', 'sites')}`, detail: d.sites.removed.slice(0, 12).map(x => x.domain).join(', ') + (d.sites.removed.length > 12 ? ', …' : '') + '.' });
+      for (const f of d.findings.removed) items.push({ dir: 'down', severity: f.severity, title: `No longer in the code: ${f.indicator}` });
+      if (d.matches.removed.length) items.push({ dir: 'down', severity: 'LOW', title: `Its page scripts run on ${plural(d.matches.removed.length, 'fewer pattern', 'fewer patterns')}` });
+      const DIR = { up: 0, info: 1, down: 2 };
+      return items.sort((a, b) => (DIR[a.dir] - DIR[b.dir]) || ((SEVR[a.severity] ?? 4) - (SEVR[b.severity] ?? 4)));
+    }
+    const isBroadMatch = (x) => /^(?:<all_urls>|(?:\*|https?|wss?|ftp):\/\/\*\/\*?$)/.test(String(x));
+
+    function diffHeadline(d) {
+      const s = d.to.score - d.from.score;
+      const move = s > 0 ? `up ${s}` : s < 0 ? `down ${-s}` : 'unchanged';
+      const kb = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+      const code = d.code && d.code.bytesFrom ? ` Scripts ${kb(d.code.bytesFrom)} → ${kb(d.code.bytesTo)}.` : '';
+      return `v${d.from.version} → v${d.to.version}: score ${d.from.score} → ${d.to.score} (${move}).${code}`;
+    }
+
+    // Compare the report on screen with another version's unpacked package
+    function compareWith(input, label) {
+      const report = lastAuditReport;
+      if (!report || !lastAuditInputs) return;
+      const older = auditQuietly(input, report.purpose && report.purpose.id);
+      const diff = diffReports(older, report, input, lastAuditInputs);
+      diff.label = label;
+      report.versionDiff = diff;
+      diffBase = { input, label, forPackage: report.packageName };
+      renderDiff(report);
+    }
+
+    function renderDiff(report) {
+      const list = document.getElementById('list-diff');
+      const badge = document.getElementById('badge-diff');
+      const head = document.getElementById('diff-headline');
+      const d = report && report.versionDiff;
+      if (!d) { list.innerHTML = ''; badge.textContent = ''; head.textContent = ''; return; }
+      const pur = report.purpose && report.purpose.id ? `${report.purpose.article} ${report.purpose.label}` : '';
+      const items = diffItems(d, pur);
+      const up = items.filter(x => x.dir === 'up').length;
+      badge.textContent = items.length ? `${plural(up, 'change adds', 'changes add')} risk` : 'no changes found';
+      head.textContent = `${d.label ? `Compared with ${d.label}. ` : ''}${diffHeadline(d)}`;
+      const tag = { up: '', info: '<span class="tag">neutral</span>', down: '<span class="tag tag-expected">less risk</span>' };
+      list.innerHTML = items.length
+        ? items.map(x => `
+          <li>
+            <div class="finding-head"><span class="finding-title">${escapeHtml(x.title)}</span>${x.dir === 'up' ? severityBadgeHtml(x.severity) : tag[x.dir]}</div>
+            ${x.detail ? `<p class="finding-desc">${escapeHtml(x.detail)}</p>` : ''}
+          </li>`).join('')
+        : `<li class="empty">No differences in permissions, servers, combinations or findings between these versions.</li>`;
+    }
+
+    // Called after each render: a re-judged purpose re-scores the earlier version too;
+    // a different extension clears the comparison
+    function refreshDiffPanel(report) {
+      const panel = document.getElementById('diff-panel');
+      panel.hidden = !!sharedView || !lastAuditInputs;
+      const token = ++diffToken;
+      if (diffBase && report && !report.versionDiff && diffBase.forPackage === report.packageName && !sharedView) {
+        setTimeout(() => { if (token === diffToken) compareWith(diffBase.input, diffBase.label); }, 0);
+      } else if (!diffBase || !report || diffBase.forPackage !== report.packageName) {
+        diffBase = null;
+      }
+      renderDiff(report);
+      document.getElementById('diff-status').innerHTML = '';
+      const row = document.getElementById('diff-store-row');
+      const sel = document.getElementById('diff-version');
+      const slug = report && report.store && report.store.slug;
+      row.hidden = !slug;
+      if (!slug || sel.dataset.slug === slug) return;
+      sel.dataset.slug = slug;
+      sel.innerHTML = '<option value="">Loading versions…</option>';
+      sel.disabled = true;
+      fetch(`https://addons.mozilla.org/api/v5/addons/addon/${encodeURIComponent(slug)}/versions/?page_size=50`, { credentials: 'omit' })
+        .then(r => r.ok ? r.json() : Promise.reject(new Error(String(r.status))))
+        .then(j => {
+          if (sel.dataset.slug !== slug) return;
+          const cur = report.store.version;
+          const vs = (j.results || []).filter(v => v.file && v.file.url && v.version !== cur);
+          sel.innerHTML = vs.length
+            ? vs.map(v => `<option value="${escapeHtml(JSON.stringify({ v: v.version, url: v.file.url, hash: v.file.hash || '', size: v.file.size || 0 }))}">v${escapeHtml(v.version)}${v.file.created ? ` (${escapeHtml(relativeTime(v.file.created))})` : ''}</option>`).join('')
+            : '<option value="">No earlier versions listed</option>';
+          sel.disabled = !vs.length;
+        })
+        .catch(() => { if (sel.dataset.slug === slug) { sel.innerHTML = '<option value="">Couldn’t load versions</option>'; delete sel.dataset.slug; } });
+    }
+
+    async function compareStoreVersion(ev) {
+      ev.preventDefault();
+      const sel = document.getElementById('diff-version');
+      const status = document.getElementById('diff-status');
+      if (!sel.value) return;
+      const pick = JSON.parse(sel.value);
+      const token = ++diffToken;
+      const btn = document.getElementById('diff-submit');
+      btn.disabled = true;
+      try {
+        status.innerHTML = `<p>Downloading v${escapeHtml(pick.v)} (${(pick.size / 1048576).toFixed(1)} MB)…</p>`;
+        const res = await fetch(pick.url, { credentials: 'omit' });
+        if (!res.ok) throw new PackageError(`The download failed with status ${res.status}.`);
+        const buf = await res.arrayBuffer();
+        if (/^sha256:/i.test(pick.hash) && window.crypto && crypto.subtle) {
+          if (await sha256Hex(buf) !== pick.hash.slice(7).toLowerCase()) throw new PackageError('The downloaded file doesn’t match the hash addons.mozilla.org lists for it.');
+        }
+        if (token !== diffToken) return;
+        status.innerHTML = `<p>Auditing v${escapeHtml(pick.v)}…</p>`;
+        const input = await unpackPackage(new File([buf], `v${pick.v}.xpi`));
+        if (token !== diffToken) return;
+        compareWith(input, `v${pick.v} from addons.mozilla.org`);
+        status.innerHTML = '';
+      } catch (e) {
+        status.innerHTML = `<p class="error">${escapeHtml(e instanceof PackageError ? e.message : e instanceof TypeError ? 'Couldn’t reach addons.mozilla.org.' : `Couldn’t compare (${e.message}).`)}</p>`;
+      } finally { btn.disabled = false; }
+    }
+
+    async function compareUploadedFile(ev) {
+      const file = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (!file) return;
+      const status = document.getElementById('diff-status');
+      const token = ++diffToken;
+      try {
+        status.innerHTML = `<p>Auditing ${escapeHtml(file.name)}…</p>`;
+        const input = await unpackPackage(file);
+        if (token !== diffToken) return;
+        compareWith(input, file.name);
+        status.innerHTML = '';
+      } catch (e) {
+        status.innerHTML = `<p class="error">${escapeHtml(e instanceof PackageError ? e.message : `Couldn’t unpack ${file.name} (${e.message}).`)}</p>`;
+      }
+    }
+    document.getElementById('diff-form').addEventListener('submit', compareStoreVersion);
+    document.getElementById('diff-file').addEventListener('change', compareUploadedFile);
 
     // ---------------------------------------------------------------- shareable report link
     // The report summary is compressed into the URL fragment (#r=...). Browsers never send the
@@ -5618,6 +5899,15 @@ async function sendPrompt(text) {
               ...c.evidence.map(e => `  - ${e.text}${e.expected ? ' (expected for its stated purpose)' : ''}`)
             ].join('\n')) : ['No checkable promises found in the pasted text.'])
           ] : []),
+          ...(r.versionDiff ? (() => {
+            const items = diffItems(r.versionDiff, r.purpose && r.purpose.id ? `${r.purpose.article} ${r.purpose.label}` : '');
+            return [
+              ``,
+              `## What Changed Between Versions (${items.length})`,
+              `${r.versionDiff.label ? `Compared with ${r.versionDiff.label}. ` : ''}${diffHeadline(r.versionDiff)}`,
+              ...(items.length ? items.map(x => `- ${x.dir === 'up' ? `**[${x.severity}]** ` : x.dir === 'down' ? '**[LESS RISK]** ' : ''}${x.title}${x.detail ? `. ${x.detail}` : ''}`) : ['- No differences found.'])
+            ];
+          })() : []),
           ``,
           `## What the Code Adds Up To (${(r.capabilities || []).length})`,
           ...(r.capabilities || []).map(c => `- **[${c.severity}]**${c.crossFile ? ' **[WEAK: pieces in separate files]**' : c.distantInFile ? ' **[WEAK: distant in bundled file]**' : ''}${c.expected ? ' **[EXPECTED]**' : ''} ${c.title}. ${c.desc}${c.expected && c.purposeNote ? `\n  Why ${r.purpose.article} ${r.purpose.label} uses it: ${c.purposeNote.uses} What to check: ${c.purposeNote.check}` : ''}\n  ${c.scope}: ${c.evidence.join(', ')}. Files: ${c.files.join(', ')}`),
