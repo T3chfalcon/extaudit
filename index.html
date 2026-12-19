@@ -3584,12 +3584,13 @@ async function sendPrompt(text) {
       // is that page's script, even if the folder is also exposed to sites
       if (warGlobs.length) Object.keys(scanFiles).forEach(f => { if (warGlobs.some(g => g.test(rel(f)))) setRole(rel(f), 'web-accessible'); });
 
-      // Recognize bundled content-blocker / filter-list assets (uBlock / EasyList / AdGuard /
-      // DNR scriptlets & shims) across ad blockers, privacy tools, and MV3 VPN+adblock extensions.
+      // Recognize bundled content-blocker assets (filter lists, compiled rulesets, scriptlet
+      // libraries and shims) in ad blockers, privacy tools and VPNs that also block ads.
       const CONTENT_BLOCKER_PATH_RE = /(?:^|\/)(?:rulesets|filter[-_]?lists?|adblock[-_]?filters?|filters)\//i;
-      const CONTENT_BLOCKER_FILE_RE = /(?:^|\/)(?:(?:js\/)?(?:resources\/scriptlets|offscreen\/compile[-_]?filters|compiled[-_]?filters|ubo[-_]?scriptlets?)\.[cm]?js|(?:ublock|easylist|easyprivacy|adguard|peterlowe|fanboy|annoyances|cookie[-_]?notices?|regional[-_]?filters?|(?:irn|jpn|rus|deu|fra|pol|kor|chn|cze|spa|fin|nld|swe|tur|ara|bgr|est|grc|hun|ind|isl|isr|ita|ltv|mkd|nor|rou|svn|tha|vie)-\d+)[._-]?[^/]*\.(?:json|[cm]?js|txt))$/i;
+      const CONTENT_BLOCKER_FILE_RE = /(?:^|\/)(?:(?:js\/)?(?:resources\/scriptlets|offscreen\/compile[-_]?filters|compiled[-_]?filters|scriptlets?)\.[cm]?js|(?:easylist|easyprivacy|peterlowe|fanboy|annoyances|cookie[-_]?notices?|regional[-_]?filters?|(?:irn|jpn|rus|deu|fra|pol|kor|chn|cze|spa|fin|nld|swe|tur|ara|bgr|est|grc|hun|ind|isl|isr|ita|ltv|mkd|nor|rou|svn|tha|vie)-\d+)[._-]?[^/]*\.(?:json|[cm]?js|txt))$/i;
       const CONTENT_BLOCKER_WAR_SHIM_RE = /(?:^|\/)web_accessible_resources\/[^/]*\.[cm]?js$/i;
-      const UBO_SCRIPTLET_SIG_RE = /\b(?:uboLog|safeSelf)\s*\(|\b(?:function|const|let|var)\s+safeSelf\b|\bself\.uboLog\b|\/\/\s*@scriptlet\b|\bAdGuard\s+Scriptlets\b|\buBO\s+Lite\b/;
+      // Header markers scriptlet libraries put at the top of the file
+      const SCRIPTLET_LIB_SIG_RE = /\/\/\s*@scriptlet\b|\bscriptlets?\s+(?:library|bundle|registry)\b|\b(?:const|let|var)\s+scriptlets?\s*=\s*(?:new\s+Map|\{|\[)|\bregisterScriptlet\s*\(/i;
       const hasBundledDnrFilterRulesets = Object.keys(opts.dnrRuleFiles || {}).some(f => CONTENT_BLOCKER_PATH_RE.test(rel(f)) || CONTENT_BLOCKER_FILE_RE.test(rel(f)));
       const contentBlockerFiles = new Set();
       const filterCompilerFiles = new Set();
@@ -3604,13 +3605,13 @@ async function sendPrompt(text) {
           contentBlockerFiles.add(fName);
           continue;
         }
-        if (UBO_SCRIPTLET_SIG_RE.test(src.slice(0, 65536))) {
+        if (SCRIPTLET_LIB_SIG_RE.test(src.slice(0, 65536))) {
           contentBlockerFiles.add(fName);
           continue;
         }
         if (CONTENT_BLOCKER_WAR_SHIM_RE.test(p) && (
           purposeId === 'adblock' || purposeId === 'privacy' || purposeId === 'security' || purposeId === 'vpn' || hasBundledDnrFilterRulesets
-          || /\b(?:noop|surrogate|webcompat|uboLog|safeSelf|googletag|doubleclick|amazon_ads|imasdk)\b/i.test(src.slice(0, 16384))
+          || /\b(?:noop|surrogate|webcompat|googletag|doubleclick|amazon_ads|imasdk)\b/i.test(src.slice(0, 16384))
         )) {
           contentBlockerFiles.add(fName);
         }
@@ -4088,7 +4089,7 @@ async function sendPrompt(text) {
                   }
                 }
                 // Contextualize fetch/XHR proxy & MAIN-world scriptlets that live exclusively inside
-                // bundled content-blocker/filter-list assets (e.g. uBlock/AdGuard scriptlets).
+                // bundled content-blocker assets (filter lists, scriptlet libraries).
                 if ((pat.name === 'Hooks page network APIs (fetch/XHR)' || pat.name === 'MAIN-world page injection') && adblockRuleset && allowsFilterBlocking) {
                   severity = 'LOW';
                   indicator = pat.name === 'Hooks page network APIs (fetch/XHR)'
