@@ -55,6 +55,12 @@ ExtAudit reads code patterns, not intent. A finding shows what the code **can** 
 
 When the pieces of a risky combination only appear in separate files, ExtAudit lists it as weak evidence and does not score it.
 
+The score adds up everything found. One clear combination the purpose doesn't explain, such as a keystroke hook next to a network call in a VPN, also sets a minimum: 75 for a critical one, 50 for a high one. A small extension can't hide a serious finding by having little else in it.
+
+## Testing rule changes
+
+`node bench/test.mjs` runs made-up good and bad extensions through the engine and fails if a known threat stops being caught or a harmless pattern starts being flagged. `bench/real.mjs` audits the most-used Firefox add-ons and shows how scores moved. See [bench/README.md](bench/README.md).
+
 ## Credits
 
 Built by [@T3chFalcon](https://x.com/T3chFalcon). More work at [tomiwa-falade.com/research](https://tomiwa-falade.com/research).

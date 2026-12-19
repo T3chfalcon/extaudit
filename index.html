@@ -2606,6 +2606,8 @@ async function sendPrompt(text) {
         indicators: ['Sets a proxy', 'Traffic listener (webRequest)', 'tabs.query', 'Lists installed extensions', 'Remote-updated network rules', 'Injects scripts into tabs', 'Dynamic Script Injection', ...NETWORK],
         surface: ['main-world', 'document-start', 'all-frames', 'incognito'],
         caps: {
+          deaddrop: { uses: 'Downloads its server list from mirrors on cloud storage, so it keeps working where its own site is blocked.', check: 'The files hold server addresses only, not code or rules that change what it collects.' },
+          main_hook: { uses: 'Runs small scripts in the page’s own JavaScript to hide your real time zone or WebRTC address.', check: 'Those scripts only change what the page can read and send nothing out.' },
           activity: { uses: 'Watches requests to route them through the VPN or proxy.', check: "It doesn't report the URLs you visit. Most VPN privacy policies promise no logs; compare." },
           harvest: { uses: 'Injects small scripts into pages to hide your real time zone, location or WebRTC address.', check: "Page content isn't sent anywhere." },
           remote: { uses: 'Downloads its server list and routing rules.', check: 'The downloads are settings and rules, not code that gets executed.' }
@@ -2638,6 +2640,7 @@ async function sendPrompt(text) {
         surface: ['war', 'all-frames', 'document-start', 'persistent', 'main-world', 'incognito', 'platforms', 'search-override'],
         trackersExpected: true,
         caps: {
+          main_hook: { uses: 'Runs in the page’s own JavaScript to stop tracking scripts, often by wrapping fetch or XHR.', check: 'The wrapped calls are only blocked or allowed, never copied to a server.' },
           activity: { uses: 'Inspects requests to spot and block trackers.', check: 'It sends no record of the pages you visit; outbound calls are tracker-list updates.' },
           harvest: { uses: 'Runs scripts in pages to block tracking techniques.', check: 'Page content is not sent out.' },
           session: { uses: 'Reads and removes tracking cookies.', check: 'Cookie values are never sent anywhere.' },
@@ -2656,6 +2659,7 @@ async function sendPrompt(text) {
         surface: ['all-frames', 'document-start', 'war', 'persistent', 'main-world', 'incognito', 'platforms'],
         trackersExpected: true,
         caps: {
+          main_hook: { uses: 'Runs in the page’s own JavaScript to block malicious scripts or neutralise risky APIs.', check: 'The hooks only block calls and send nothing out.' },
           activity: { uses: 'Checks the sites you visit against a threat list.', check: 'Whether full URLs go to its servers. Many safe-browsing tools send them; the privacy policy should say so.' },
           harvest: { uses: 'Runs scripts in pages to block threats or scripts.', check: 'Page content is not sent out.' },
           remote: { uses: 'Downloads updated threat lists.', check: 'The downloads are lists and rules, not code that gets executed.' },
@@ -2674,6 +2678,7 @@ async function sendPrompt(text) {
         surface: ['war', 'all-frames', 'document-start', 'persistent', 'main-world', 'incognito', 'platforms'],
         trackersExpected: true,
         caps: {
+          main_hook: { uses: 'Runs filter scriptlets in the page’s own JavaScript, which often wrap fetch or XHR to stop ad requests.', check: 'The wrapped calls are only blocked or rewritten, never copied to a server.' },
           activity: { uses: 'Inspects requests to decide what to block.', check: 'Outbound calls are filter-list downloads, not the URLs you visit.' },
           harvest: { uses: 'Runs scripts in pages to hide ads and repair layouts.', check: 'Page content is not sent out.' },
           remote: { uses: 'Downloads updated filter lists.', check: 'The downloads are blocking rules, not code that gets executed.' },
@@ -2705,6 +2710,7 @@ async function sendPrompt(text) {
         indicators: ['Traffic listener (webRequest)', 'Injects scripts into tabs', 'Dynamic Script Injection', 'Fingerprinting API', ...NETWORK],
         surface: ['all-frames', 'document-start', 'war'],
         caps: {
+          main_hook: { uses: 'Overrides navigator values in the page’s own JavaScript so sites see the spoofed browser.', check: 'Only the reported values change, and nothing is sent out.' },
           harvest: { uses: 'Runs code in pages to override fingerprinting APIs.', check: 'Page content is not sent out.' },
           activity: { uses: 'Rewrites headers on outgoing requests.', check: 'It sends no record of the pages you visit.' }
         }
@@ -4022,6 +4028,22 @@ async function sendPrompt(text) {
       // Pass 2: sink, secret, obfuscation and gated-pattern scan (chunked for huge lines
       // so 100% of every large bundle is scanned with exact line & column coordinates)
       let ownDomainCookieCalls = 0;
+      // Content scripts that only run on the extension's own website: reading
+      // document.cookie there reads its own site's cookies (a sign-in or CSRF token)
+      const csMatches = new Map();
+      ((manifest && manifest.content_scripts) || []).forEach(c => (c.js || []).forEach(f => {
+        const k = String(f).replace(/^\.?\//, '');
+        csMatches.set(k, [...(csMatches.get(k) || []), ...(c.matches || [])]);
+      }));
+      const onlyOwnSite = (file) => {
+        const pats = csMatches.get(rel(file));
+        if (!pats || !pats.length || !firstPartyDomains.size) return false;
+        return pats.every(pt => {
+          const h = (String(pt).match(/^(?:https?|\*):\/\/([^/]+)\//) || [])[1];
+          if (!h || h === '*') return false;
+          return firstPartyDomains.has(registrableDomain(h.replace(/^\*\./, '')));
+        });
+      };
       let crossSiteCookieCalls = 0;
       for (const [fileName, content] of fileEntries) {
         const lines = lineCache.get(fileName);
@@ -4087,6 +4109,13 @@ async function sendPrompt(text) {
                   } else {
                     crossSiteCookieCalls++;
                   }
+                }
+                if (pat.name === 'document.cookie read' && onlyOwnSite(fileName)) {
+                  severity = 'LOW';
+                  indicator = 'Reads cookies on its own website';
+                  weight = 1;
+                  feedsCapabilities = false;
+                  benignDowngrade = true;
                 }
                 // Contextualize fetch/XHR proxy & MAIN-world scriptlets that live exclusively inside
                 // bundled content-blocker assets (filter lists, scriptlet libraries).
@@ -4672,6 +4701,9 @@ async function sendPrompt(text) {
           if (!mwFiles.length && !hookFiles.length) continue;
           const hasHook = hookFiles.length > 0;
           const hasNet = files.some(f => NET_SINKS.some(n => (fileIndicators.get(f) || new Set()).has(n)));
+          // A wrapper that sits next to its own network call can copy page traffic out.
+          // Blockers wrap fetch to block requests, not to send them on, so no purpose explains it.
+          const hookWithNet = hookFiles.some(f => NET_SINKS.some(n => fileIndicators.get(f).has(n)));
           const sev = (hasHook || manifestMainWorldBroad || (mwFiles.length > 0 && hasNet)) ? 'HIGH' : 'MEDIUM';
           const ev = [];
           if (mwFiles.length) ev.push('MAIN-world page injection');
@@ -4683,14 +4715,16 @@ async function sendPrompt(text) {
             ? `Cross-file correlation: ${breakdown}`
             : (mwFiles.length && hasHook)
               ? 'Injects into MAIN world and hooks page fetch/XHR'
-              : hasHook
+              : hookWithNet
+                ? 'Wraps page fetch/XHR and makes its own network calls in the same file'
+                : hasHook
                 ? 'Monkey-patches page fetch/XHR APIs'
                 : (manifestMainWorldBroad ? 'Runs in page MAIN world on every site' : `In ${files.length} file${files.length === 1 ? '' : 's'}`);
           if (spansFiles) {
             crossFileCorrelations.push({ id: rule.id, title: rule.title, severity: sev, summary: breakdown, files });
           }
-          const purposeNote = profile && profile.caps[rule.id] ? profile.caps[rule.id] : null;
-          capabilities.push({ id: rule.id, title: rule.title, severity: sev, desc: rule.desc, scope, files, evidence: ev, expected: !!purposeNote, purposeNote, crossFile: false, distantInFile: false, weak: false });
+          const purposeNote = profile && profile.caps[rule.id] && !hookWithNet ? profile.caps[rule.id] : null;
+          capabilities.push({ id: rule.id, title: rule.title, severity: sev, desc: rule.desc, scope, files, evidence: ev, expected: !!purposeNote, purposeNote, crossFile: false, distantInFile: false, weak: false, spansFiles: spansFiles && !hookWithNet });
           const w = CAP_WEIGHT[sev];
           scoreOnce('capability:main_hook', purposeNote ? Math.round(w * EXPECTED_WEIGHT) : w, purposeNote ? 'combination (expected)' : 'combination');
           continue;
@@ -4738,7 +4772,7 @@ async function sendPrompt(text) {
             crossFileCorrelations.push({ id: rule.id, title: rule.title, severity: sev, summary: breakdown, files });
           }
           const purposeNote = profile && profile.caps[rule.id] ? profile.caps[rule.id] : null;
-          capabilities.push({ id: rule.id, title: rule.title, severity: sev, desc: rule.desc, scope, files, evidence, expected: !!purposeNote, purposeNote, crossFile: false, distantInFile: false, weak: false });
+          capabilities.push({ id: rule.id, title: rule.title, severity: sev, desc: rule.desc, scope, files, evidence, expected: !!purposeNote, purposeNote, crossFile: false, distantInFile: false, weak: false, spansFiles: files.length >= 2 });
           const w = CAP_WEIGHT[sev];
           const capPts = purposeNote ? Math.round(w * EXPECTED_WEIGHT) : w;
           const capGroup = purposeNote ? 'combination (expected)' : 'combination';
@@ -4835,9 +4869,22 @@ async function sendPrompt(text) {
       // toward 100 so clean/minimal VPNs, telemetry-heavy VPNs, and invasive/malicious extensions
       // differentiate cleanly instead of saturating together at 100/100.
       const rawScore = Math.max(0, Math.round(score));
-      const finalScore = rawScore <= 55
+      const curvedScore = rawScore <= 55
         ? rawScore
         : Math.min(100, Math.round(55 + 45 * (1 - Math.exp(-(rawScore - 55) / 65))));
+      // A small extension has few parts to add up, so a clear same-file combination its
+      // purpose doesn't explain (a keystroke hook next to fetch in a VPN) sets a minimum:
+      // Critical combinations put it in the Critical band, High ones in the High band.
+      // Weak, cross-file and expected combinations never set a floor. High ones only count when
+      // they are rare in honest code: page activity or downloaded config alone is too common.
+      const HIGH_FLOOR_CAPS = new Set(['main_hook', 'wallet_drain', 'panel', 'auth', 'dnr_tamper']);
+      const floorCap = capabilities
+        .filter(c => !c.expected && !c.weak && !c.crossFile && !c.distantInFile && !c.spansFiles
+          && (c.severity === 'CRITICAL' || (c.severity === 'HIGH' && HIGH_FLOOR_CAPS.has(c.id))))
+        .sort((x, y) => sevRank[x.severity] - sevRank[y.severity])[0];
+      const floorValue = floorCap ? (floorCap.severity === 'CRITICAL' ? 75 : 50) : 0;
+      const scoreFloor = floorCap && floorValue > curvedScore ? { value: floorValue, reason: floorCap.title } : null;
+      const finalScore = scoreFloor ? floorValue : curvedScore;
       const riskLevel = finalScore >= 75 ? 'CRITICAL' : finalScore >= 50 ? 'HIGH' : finalScore >= 25 ? 'MEDIUM' : 'LOW';
 
       // Extension name, resolving __MSG_key__ from _locales when the package includes them
@@ -4854,6 +4901,7 @@ async function sendPrompt(text) {
         version: manifest?.version || 'N/A',
         manifestVersion: manifest?.manifest_version || 'N/A',
         riskScore: finalScore,
+        scoreFloor,
         rawScore,
         riskLevel,
         purpose: profile
@@ -4945,6 +4993,9 @@ async function sendPrompt(text) {
           ? `<strong>Not explained by its purpose:</strong> ${beyond.map(escapeHtml).join('; ')}.`
           : `<strong>Everything flagged is explained by its stated purpose.</strong> Read the note on each expected item for what to check.`)
         : '';
+      if (report.scoreFloor) {
+        document.getElementById('purpose-summary').innerHTML += `${pur.id ? ' ' : ''}The score is at least ${report.scoreFloor.value} because of one finding on its own: ${escapeHtml(report.scoreFloor.reason.charAt(0).toLowerCase() + report.scoreFloor.reason.slice(1))}${pur.id ? ', which its purpose doesn’t explain' : ''}.`;
+      }
 
       const caps = report.capabilities || [];
       const isWeakCap = (c) => !!(c.weak || c.crossFile || c.distantInFile);
@@ -5548,7 +5599,7 @@ async function sendPrompt(text) {
           `- **Package:** ${r.packageName}`,
           `- **Timestamp:** ${r.timestamp}`,
           `- **Version:** v${r.version} (MV${r.manifestVersion})`,
-          `- **Privacy Risk Score:** ${r.riskScore}/100 (${r.riskLevel})`,
+          `- **Privacy Risk Score:** ${r.riskScore}/100 (${r.riskLevel})${r.scoreFloor ? `, at least ${r.scoreFloor.value} because of: ${r.scoreFloor.reason}` : ''}`,
           ...(r.store ? [`- **Store:** ${storeContextSentence(r.store)}${r.store.url ? ` ${r.store.url}` : ''}`] : []),
           ...(r.shared ? ['- **Source:** shared ExtAudit report (summary; code not included)'] : []),
           `- **Judged as:** ${r.purpose && r.purpose.id ? `${r.purpose.article} ${r.purpose.label} (${r.purpose.source === 'chosen' ? 'chosen by the reviewer' : 'detected from its name and description'})` : 'no particular purpose'}`,
